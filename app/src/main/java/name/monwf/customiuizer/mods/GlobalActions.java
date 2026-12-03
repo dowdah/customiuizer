@@ -65,8 +65,9 @@ import name.monwf.customiuizer.utils.Helpers;
 @SuppressWarnings("WeakerAccess")
 public class GlobalActions {
 
-    public static final String ACTION_PREFIX = "name.monwf.customiuizer.mods.action.";
-    public static final String EVENT_PREFIX = "name.monwf.customiuizer.mods.event.";
+    public static final String ACTION_PREFIX = Helpers.modulePkg + ".mods.action.";
+    public static final String EVENT_PREFIX = Helpers.modulePkg + ".mods.event.";
+    private static final String CONTROL_PERMISSION = Helpers.modulePkg + ".permission.CONTROL";
 
     public static boolean handleAction(Context context, String key) {
         return handleAction(context, key, false);
@@ -601,7 +602,7 @@ public class GlobalActions {
                             }
                         }
                     }
-                }, intentfilter);
+                }, intentfilter, CONTROL_PERMISSION, null, Context.RECEIVER_EXPORTED);
             }
         });
     }
@@ -655,7 +656,7 @@ public class GlobalActions {
                 intentfilter.addAction(ACTION_PREFIX + "LaunchIntent");
                 intentfilter.addAction(ACTION_PREFIX + "SaveLastMusicPausedTime");
 
-                mContext.registerReceiver(mSBReceiver, intentfilter);
+                mContext.registerReceiver(mSBReceiver, intentfilter, CONTROL_PERMISSION, null, Context.RECEIVER_EXPORTED);
             }
         });
 
@@ -718,7 +719,7 @@ public class GlobalActions {
                         }
                     }
                 };
-                mContext.registerReceiver(mFreeFormReceiver, intentfilter, Context.RECEIVER_EXPORTED);
+                mContext.registerReceiver(mFreeFormReceiver, intentfilter, CONTROL_PERMISSION, null, Context.RECEIVER_EXPORTED);
             }
         });
         ModuleHelper.findAndHookMethod("com.android.wm.shell.sosc.SoScSplitScreenController", lpparam.getClassLoader(), "onInit", new MethodHook() {
@@ -765,7 +766,7 @@ public class GlobalActions {
                         }
                     }
                 };
-                mContext.registerReceiver(mFreeFormReceiver, intentfilter, Context.RECEIVER_EXPORTED);
+                mContext.registerReceiver(mFreeFormReceiver, intentfilter, CONTROL_PERMISSION, null, Context.RECEIVER_EXPORTED);
             }
         });
         ModuleHelper.hookAllConstructors("com.android.systemui.controlcenter.policy.AutoBrightnessController", lpparam.getClassLoader(),  new MethodHook() {
@@ -796,7 +797,7 @@ public class GlobalActions {
                         }
                     }
                 };
-                mContext.registerReceiver(mFreeFormReceiver, intentfilter, Context.RECEIVER_EXPORTED);
+                mContext.registerReceiver(mFreeFormReceiver, intentfilter, CONTROL_PERMISSION, null, Context.RECEIVER_EXPORTED);
             }
         });
     }

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">米客</string>
+    <string name="app_name" translatable="false">米客 Nuwa</string>
     <string name="app_slogan" translatable="false">米客 - 客制化你的小米澎湃OS</string>
     <string name="app_about">关于</string>
     <string name="about_version">版本：%1$s</string>
@@ -992,4 +992,9 @@
     <string name="system_cc_collapse_after_clicked_title">点击磁贴后自动收起</string>
     <string name="system_cc_freeform_when_longclick_title">长按磁贴时以小窗打开</string>
     <string name="system_show_step_count_title">显示步数</string>
+    <string name="pref_sync_disconnected">等待 LSPosed 连接</string>
+    <string name="pref_sync_pending">正在同步模块设置…</string>
+    <string name="pref_sync_retry">同步失败，点击立即重试</string>
+    <string name="pref_sync_complete">设置已同步，重载受影响的进程后生效</string>
+    <string name="pref_import_summary">将修改 %1$d 项设置并跳过 %2$d 项不支持的设置。</string>
 </resources>

@@ -6,6 +6,7 @@ import androidx.preference.Preference;
 
 import name.monwf.customiuizer.SubFragment;
 import name.monwf.customiuizer.utils.AppHelper;
+import name.monwf.customiuizer.utils.Helpers;
 
 public class System_BatteryIndicator extends SubFragment {
 
@@ -32,7 +33,7 @@ public class System_BatteryIndicator extends SubFragment {
 		findPreference("pref_key_system_batteryindicator_test").setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
 			@Override
 			public boolean onPreferenceClick(Preference preference) {
-				getActivity().sendBroadcast(new Intent("name.monwf.customiuizer.mods.BatteryIndicatorTest"));
+				getActivity().sendBroadcast(new Intent(Helpers.modulePkg + ".mods.BatteryIndicatorTest"));
 				return true;
 			}
 		});

@@ -18,3 +18,5 @@ app/standalone/*
 app/develop/
 .idea/.name
 .idea/copilot/
+
+__pycache__/

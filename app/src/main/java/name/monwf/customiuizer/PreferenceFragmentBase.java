@@ -21,8 +21,8 @@ import androidx.fragment.app.Fragment;
 import androidx.preference.PreferenceFragmentCompat;
 import androidx.preference.PreferenceManager;
 
-import java.io.ObjectInputStream;
-import java.io.ObjectOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.HashMap;
 import java.util.Map;
@@ -31,6 +31,8 @@ import name.monwf.customiuizer.mods.GlobalActions;
 import name.monwf.customiuizer.subs.WebPage;
 import name.monwf.customiuizer.utils.AppHelper;
 import name.monwf.customiuizer.utils.Helpers;
+import name.monwf.customiuizer.utils.PreferenceBackup;
+import name.monwf.customiuizer.utils.PreferenceSync;
 
 public class PreferenceFragmentBase extends PreferenceFragmentCompat {
 
@@ -360,7 +362,7 @@ public class PreferenceFragmentBase extends PreferenceFragmentCompat {
     public void backupSettings(AppCompatActivity act) {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("application/octet-stream");
+        intent.setType("*/*");
         intent.putExtra(Intent.EXTRA_TITLE, "pengeek_backup_" + new SimpleDateFormat("MMddHHmmss").format(new java.util.Date()));
         startActivityForResult(intent, SAVE_BACKFILE);
     }
@@ -378,10 +380,8 @@ public class PreferenceFragmentBase extends PreferenceFragmentCompat {
         }
         else if (requestCode == MainFragment.SAVE_BACKFILE
             && resultCode == Activity.RESULT_OK) {
-            ObjectOutputStream output = null;
-            try {
-                output = new ObjectOutputStream(getValidContext().getContentResolver().openOutputStream(resultData.getData()));
-                output.writeObject(AppHelper.appPrefs.getAll());
+            try (OutputStream output = getValidContext().getContentResolver().openOutputStream(resultData.getData())) {
+                PreferenceBackup.write(output, AppHelper.appPrefs.getAll());
 
                 AlertDialog.Builder alert = new AlertDialog.Builder(getValidContext());
                 alert.setTitle(R.string.do_backup);
@@ -399,15 +399,6 @@ public class PreferenceFragmentBase extends PreferenceFragmentCompat {
                     public void onClick(DialogInterface dialog, int whichButton) {}
                 });
                 alert.show();
-            } finally {
-                try {
-                    if (output != null) {
-                        output.flush();
-                        output.close();
-                    }
-                } catch (Throwable ex) {
-                    ex.printStackTrace();
-                }
             }
         }
     }
@@ -416,43 +407,39 @@ public class PreferenceFragmentBase extends PreferenceFragmentCompat {
         if (!Helpers.checkStorageReadable(act)) return;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("application/octet-stream");
+        intent.setType("*/*");
         startActivityForResult(intent, PICK_BACKFILE);
     }
 
     public void doRestoreSettings(Uri uri) {
-        ObjectInputStream input = null;
-        final AppCompatActivity act = (AppCompatActivity) getActivity();
-        try {
-            input = new ObjectInputStream(act.getContentResolver().openInputStream(uri));
-            Map<String, ?> entries = (Map<String, ?>)input.readObject();
-            AppHelper.syncPrefsToAnother(entries, AppHelper.appPrefs, 1, null, false);
-            AlertDialog.Builder alert = new AlertDialog.Builder(act);
-            alert.setTitle(R.string.do_restore);
-            alert.setMessage(R.string.restore_ok);
-            alert.setCancelable(false);
-            alert.setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface dialog, int whichButton) {
-                    act.finish();
-                    act.startActivity(act.getIntent());
-                }
-            });
-            alert.show();
-        } catch (Throwable t) {
-            t.printStackTrace();
-            AlertDialog.Builder alert = new AlertDialog.Builder(act);
-            alert.setTitle(R.string.warning);
-            alert.setMessage(R.string.storage_cannot_restore);
-            alert.setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
-                public void onClick(DialogInterface dialog, int whichButton) {}
-            });
-            alert.show();
-        } finally {
-            try {
-                if (input != null) input.close();
-            } catch (Throwable ex) {
-                ex.printStackTrace();
+        final AppCompatActivity activity = (AppCompatActivity) getActivity();
+        if (activity == null) return;
+        try (InputStream input = activity.getContentResolver().openInputStream(uri)) {
+            var plan = PreferenceBackup.read(activity, input, AppHelper.appPrefs.getAll());
+            StringBuilder preview = new StringBuilder(activity.getString(
+                    R.string.pref_import_summary, plan.changes().size(), plan.skipped()));
+            plan.changes().forEach((key, value) -> preview.append("\n")
+                    .append(key.substring("pref_key_".length())).append(" = ").append(value));
+            var dialog = new AlertDialog.Builder(activity)
+                    .setTitle(R.string.do_restore)
+                    .setMessage(preview)
+                    .setNegativeButton(android.R.string.cancel, null);
+            if (!plan.changes().isEmpty()) {
+                dialog.setPositiveButton(android.R.string.ok, (which, button) -> {
+                    var editor = AppHelper.appPrefs.edit();
+                    plan.changes().forEach((key, value) -> PreferenceSync.put(editor, key, value));
+                    editor.apply();
+                    ((MainApplication) activity.getApplication()).preferenceSync().requestSync();
+                    activity.recreate();
+                });
             }
+            dialog.show();
+        } catch (Exception error) {
+            new AlertDialog.Builder(activity)
+                    .setTitle(R.string.warning)
+                    .setMessage(getString(R.string.storage_cannot_restore) + "\n" + error.getMessage())
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show();
         }
     }
 }

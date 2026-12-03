@@ -102,7 +102,7 @@ public class BatteryIndicator extends androidx.appcompat.widget.AppCompatImageVi
             }
         });
         IntentFilter intentFilter = new IntentFilter();
-        intentFilter.addAction("name.monwf.customiuizer.mods.BatteryIndicatorTest");
+        intentFilter.addAction(Helpers.modulePkg + ".mods.BatteryIndicatorTest");
         if (MainModule.mPrefs.getBoolean("system_hidestatusbar_whenscreenshot")) {
             intentFilter.addAction("miui.intent.TAKE_SCREENSHOT");
         }

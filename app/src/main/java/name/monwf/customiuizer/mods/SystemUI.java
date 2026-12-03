@@ -96,6 +96,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Collections;
+import java.util.WeakHashMap;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -164,7 +166,7 @@ public class SystemUI {
         if (userActivityTimeout > 3) {
             MainModule.resHooks.setThemeValueReplacement("com.android.systemui", "integer", "config_lockScreenDisplayTimeout", userActivityTimeout * 1000);
         }
-        Settings.System.putLong(mContext.getContentResolver(), "systemui_restart_time", java.lang.System.currentTimeMillis());
+        Settings.System.putLong(mContext.getContentResolver(), Helpers.modulePkg + ".systemui_restart_time", java.lang.System.currentTimeMillis());
     }
 
     private static String getSlotNameByType(int mIconType) {
@@ -2085,8 +2087,9 @@ public class SystemUI {
                     return;
                 }
                 int mobileTypeId = mobileView.getResources().getIdentifier("mobile_type_single", "id", "com.android.systemui");
-                TextView mMobileTypeSingle = mobileView.findViewById(mobileTypeId);
-                LinearLayout mMobileGroup = (LinearLayout) mMobileTypeSingle.getParent();
+                View typeView = mobileView.findViewById(mobileTypeId);
+                if (!(typeView instanceof TextView mMobileTypeSingle)
+                        || !(mMobileTypeSingle.getParent() instanceof ViewGroup mMobileGroup)) return;
                 if (!MainModule.mPrefs.getBoolean("system_statusbar_mobiletype_single_atleft")) {
                     mMobileGroup.removeView(mMobileTypeSingle);
                     mMobileGroup.addView(mMobileTypeSingle);
@@ -2109,12 +2112,11 @@ public class SystemUI {
                     mMobileTypeSingle.setTypeface(Typeface.DEFAULT_BOLD);
                 }
                 int leftContainerId = mobileView.getResources().getIdentifier("mobile_container_left", "id", "com.android.systemui");
-                ViewGroup mMobileContainerLeft = mobileView.findViewById(leftContainerId);
-                mMobileGroup.removeView(mMobileContainerLeft);
-                FrameLayout fakeGoneGroup = new FrameLayout(mobileView.getContext());
-                mMobileGroup.addView(fakeGoneGroup);
-                fakeGoneGroup.setVisibility(View.GONE);
-                fakeGoneGroup.addView(mMobileContainerLeft);
+                // The Android 16 animated layout has no separate left container.
+                View leftContainer = mobileView.findViewById(leftContainerId);
+                if (leftContainer != null && leftContainer.getParent() == mMobileGroup) {
+                    leftContainer.setVisibility(View.GONE);
+                }
             }
         };
         ModuleHelper.hookAllMethods("com.android.systemui.statusbar.pipeline.mobile.ui.binder.MiuiMobileIconBinder", lpparam.getClassLoader(), "bind", initHook);
@@ -2359,19 +2361,36 @@ public class SystemUI {
     }
 
     public static void ControlCenterPluginHook(PackageReadyParam lpparam) {
-        ModuleHelper.findAndHookMethod("com.android.systemui.shared.plugins.PluginInstance$PluginFactory", lpparam.getClassLoader(), "createPlugin", new MethodHook() {
-            boolean isHooked = false;
-            @Override
-            protected void before(final MethodHookParam param) throws Throwable {
-                ComponentName componentName = (ComponentName) XposedHelpers.getObjectField(param.getThisObject(), "mComponentName");
-                if ("miui.systemui.plugin".equals(componentName.getPackageName()) && !isHooked) {
-                    isHooked = true;
-                    Object mClassLoaderFactory = XposedHelpers.getObjectField(param.getThisObject(), "mClassLoaderFactory");
-                    ClassLoader pluginLoader = (ClassLoader) XposedHelpers.callMethod(mClassLoaderFactory, "get");
-                    initControlCenter(pluginLoader);
-                }
-            }
-        });
+        hookControlCenterPlugin(lpparam, SystemUI::initControlCenter);
+    }
+
+    private static void hookControlCenterPlugin(PackageReadyParam lpparam, Consumer<ClassLoader> install) {
+        ModuleHelper.hookAllMethods("com.android.systemui.shared.plugins.PluginInstance$PluginFactory",
+                lpparam.getClassLoader(), "createPlugin", new MethodHook() {
+                    private final Set<ClassLoader> installed = Collections.newSetFromMap(new WeakHashMap<>());
+                    private boolean loggedFailure;
+
+                    @Override
+                    protected synchronized void before(MethodHookParam param) {
+                        Object factory = param.getThisObject();
+                        Object component = ModuleHelper.getObjectFieldSilently(factory, "mComponentName");
+                        if (!(component instanceof ComponentName name)
+                                || !"miui.systemui.plugin".equals(name.getPackageName())) return;
+                        try {
+                            Object supplier = XposedHelpers.getObjectField(factory, "mClassLoaderFactory");
+                            Object result = XposedHelpers.callMethod(supplier, "get");
+                            if (!(result instanceof ClassLoader loader) || !installed.add(loader)) return;
+                            install.accept(loader);
+                            XposedHelpers.log("Control center plugin loader connected");
+                        } catch (RuntimeException | LinkageError error) {
+                            if (!loggedFailure) {
+                                loggedFailure = true;
+                                XposedHelpers.log("Control center plugin initialization unavailable: "
+                                        + error.getClass().getSimpleName());
+                            }
+                        }
+                    }
+                });
     }
 
     private static float iconScaleRatio = 1f;
@@ -2960,19 +2979,9 @@ public class SystemUI {
         };
         ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.phone.PhoneStatusBarView", lpparam.getClassLoader(), "onInterceptTouchEvent", MotionEvent.class, hook);
         ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.phone.PhoneStatusBarView", lpparam.getClassLoader(), "onTouchEvent", MotionEvent.class, hook);
-        ModuleHelper.findAndHookMethod("com.android.systemui.shared.plugins.PluginInstance$PluginFactory", lpparam.getClassLoader(), "createPlugin", new MethodHook() {
-            boolean isHooked = false;
-            @Override
-            protected void before(final MethodHookParam param) throws Throwable {
-                ComponentName componentName = (ComponentName) XposedHelpers.getObjectField(param.getThisObject(), "mComponentName");
-                if ("miui.systemui.plugin".equals(componentName.getPackageName()) && !isHooked) {
-                    isHooked = true;
-                    Object mClassLoaderFactory = XposedHelpers.getObjectField(param.getThisObject(), "mClassLoaderFactory");
-                    ClassLoader pluginLoader = (ClassLoader) XposedHelpers.callMethod(mClassLoaderFactory, "get");
-                    ModuleHelper.findAndHookMethod("miui.systemui.controlcenter.windowview.ControlCenterWindowViewImpl", pluginLoader, "handleMotionEvent", MotionEvent.class, boolean.class, hook);
-                }
-            }
-        });
+        hookControlCenterPlugin(lpparam, pluginLoader ->
+                ModuleHelper.findAndHookMethod("miui.systemui.controlcenter.windowview.ControlCenterWindowViewImpl",
+                        pluginLoader, "handleMotionEvent", MotionEvent.class, boolean.class, hook));
     }
 
     public static void HorizMarginHook(PackageReadyParam lpparam) {
@@ -3764,24 +3773,71 @@ public class SystemUI {
             }
         });
     }
+    private static final String MIUI_SCREENSHOT = "miui.intent.TAKE_SCREENSHOT";
+    private static final String MIUI_INTERNAL_PERMISSION = "miui.permission.USE_INTERNAL_GENERAL_API";
+    private static final long SCREENSHOT_VISIBILITY_TIMEOUT_MS = 2500L;
+
     public static void HideStatusBarWhenCaptureHook(PackageReadyParam lpparam) {
-        ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.phone.fragment.CollapsedStatusBarFragment", lpparam.getClassLoader(), "onViewCreated", View.class, Bundle.class, new MethodHook() {
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                View view = (View) param.getArgs()[0];
-                BroadcastReceiver br = new BroadcastReceiver() {
+        ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.phone.fragment.CollapsedStatusBarFragment",
+                lpparam.getClassLoader(), "onViewCreated", View.class, Bundle.class, new MethodHook() {
                     @Override
-                    public void onReceive(Context context, Intent intent) {
-                        if ("miui.intent.TAKE_SCREENSHOT".equals(intent.getAction())) {
-                            boolean finished = intent.getBooleanExtra("IsFinished", true);
-                            view.setVisibility(finished ? View.VISIBLE : View.INVISIBLE);
+                    protected void after(MethodHookParam param) {
+                        View view = (View) param.getArgs()[0];
+                        ScreenshotVisibility receiver = new ScreenshotVisibility(view);
+                        try {
+                            view.getContext().registerReceiver(receiver, new IntentFilter(MIUI_SCREENSHOT),
+                                    MIUI_INTERNAL_PERMISSION, null, Context.RECEIVER_EXPORTED);
+                            view.addOnAttachStateChangeListener(receiver);
+                        } catch (RuntimeException error) {
+                            XposedHelpers.log("Unable to register the screenshot visibility receiver: " + error.getClass().getSimpleName());
                         }
                     }
-                };
-                view.getContext().registerReceiver(br, new IntentFilter("miui.intent.TAKE_SCREENSHOT"), Context.RECEIVER_EXPORTED);
-            }
-        });
+                });
     }
+
+    private static final class ScreenshotVisibility extends BroadcastReceiver
+            implements View.OnAttachStateChangeListener {
+        private final View view;
+        private final Handler handler = new Handler(Looper.getMainLooper());
+        private final Runnable restore = this::restoreVisibility;
+        private Integer previousVisibility;
+
+        ScreenshotVisibility(View view) {
+            this.view = view;
+        }
+
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (!MIUI_SCREENSHOT.equals(intent.getAction())) return;
+            if (intent.getBooleanExtra("IsFinished", true)) {
+                restoreVisibility();
+                return;
+            }
+            if (previousVisibility == null) previousVisibility = view.getVisibility();
+            view.setVisibility(View.INVISIBLE);
+            handler.removeCallbacks(restore);
+            handler.postDelayed(restore, SCREENSHOT_VISIBILITY_TIMEOUT_MS);
+        }
+
+        private void restoreVisibility() {
+            handler.removeCallbacks(restore);
+            if (previousVisibility == null) return;
+            if (view.getVisibility() == View.INVISIBLE) view.setVisibility(previousVisibility);
+            previousVisibility = null;
+        }
+
+        @Override
+        public void onViewAttachedToWindow(View view) {
+        }
+
+        @Override
+        public void onViewDetachedFromWindow(View view) {
+            restoreVisibility();
+            view.removeOnAttachStateChangeListener(this);
+            view.getContext().unregisterReceiver(this);
+        }
+    }
+
     public static void HideNavBarBeforeScreenshotHook(PackageReadyParam lpparam) {
         MethodHook hideNavHook = new MethodHook() {
             int visibleState = 0;

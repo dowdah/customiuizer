@@ -1,33 +1,32 @@
 apply plugin: 'com.android.application'
 
-//def acraVersion = '5.7.0'
-def keystorePropertiesFile = rootProject.file("../keystore.properties")
-def keystoreProperties = new Properties()
-keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
-def sFile = file(keystoreProperties['storeFile'])
-def sPassword = keystoreProperties['storePassword']
-def kAlias = keystoreProperties['keyAlias']
-def kPassword = keystoreProperties['keyPassword']
-def lastVersion = 75
-def lastVersionName = "25.09.25"
+def signingFile = providers.environmentVariable("PENGEEK_SIGNING_PROPERTIES").orNull
+def signingProperties = new Properties()
+if (signingFile != null) {
+    file(signingFile).withReader('UTF-8') { signingProperties.load(it) }
+}
+
+def lastVersion = 1
+def lastVersionName = "0.1.0-nuwa"
 
 android {
     namespace "name.monwf.customiuizer"
     signingConfigs {
-        v2 {
-            storeFile sFile
-            storePassword sPassword
-            keyAlias kAlias
-            keyPassword kPassword
-            v1SigningEnabled false
-            v2SigningEnabled true
+        if (signingFile != null) {
+            nuwa {
+                storeFile file(signingProperties.getProperty("storeFile"))
+                storePassword signingProperties.getProperty("storePassword")
+                keyAlias signingProperties.getProperty("keyAlias")
+                keyPassword signingProperties.getProperty("keyPassword")
+            }
         }
     }
     defaultConfig {
-        applicationId "name.monwf.customiuizer"
-        minSdkVersion 35
+        applicationId "com.sheldon.pengeek.nuwa"
+        resValue "string", "module_package", applicationId
+        minSdkVersion 36
         //noinspection OldTargetApi,ExpiredTargetSdkVersion
-        targetSdkVersion 35
+        targetSdkVersion 36
         compileSdk 36
         versionCode lastVersion
         versionName lastVersionName
@@ -43,6 +42,7 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
         release {
+            if (signingFile != null) signingConfig signingConfigs.nuwa
             debuggable false
             minifyEnabled true
             shrinkResources true
@@ -95,6 +95,7 @@ android {
 }
 
 dependencies {
+    testImplementation "junit:junit:4.13.2"
     //    implementation "ch.acra:acra-core:$acraVersion"
 //    noinspection DifferentStdlibGradleVersion
     compileOnly files('lib/framework.jar')

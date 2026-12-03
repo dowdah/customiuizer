@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Generate the static Nuwa test inventory from the public preference catalog."""
+from pathlib import Path
+from xml.etree import ElementTree
+
+
+ROOT = Path(__file__).resolve().parents[1]
+RES = ROOT / "app/src/main/res"
+ANDROID = "{http://schemas.android.com/apk/res/android}"
+PRODUCT_PREFIXES = ("system_", "controls_", "launcher_", "various_")
+DEVICES = {
+    "controls": "系统框架 / SystemUI / 桌面（按功能）",
+    "launcher": "小米桌面 / 壁纸（按功能）",
+    "system": "SystemUI / 系统框架 / 系统应用（按功能）",
+    "various": "系统框架 / 对应系统应用",
+}
+TARGETS = {
+    "system_hidestatusbar_whenscreenshot": "SystemUI + 小米截图",
+    "controls_hidenavbar_whenscreenshot": "SystemUI + 小米截图",
+    "system_hidestatusbar_whenscreenrecord": "SystemUI + 小米录屏",
+    "system_cc_show_stepcount": "SystemUI + 小米健康",
+    "system_epm": "SystemUI 电源菜单",
+    "system_statusbar_dualsimin2rows": "SystemUI 移动信号",
+    "system_statusbar_mobiletype_single": "SystemUI 移动信号",
+    "system_statusbaricons_bluetoothicn": "SystemUI 蓝牙槽位",
+    "system_statusbaricons_wifi": "SystemUI Wi-Fi ViewModel",
+    "system_statusbaricons_signal": "SystemUI 移动信号 ViewModel",
+    "system_statusbaricons_volte": "SystemUI 运营商策略",
+}
+SOURCE_HOOKS = {
+    "system_hidestatusbar_whenscreenshot": "触发系统截图；确认截图无状态栏且随后恢复",
+    "controls_hidenavbar_whenscreenshot": "手势导航启用时触发系统截图；确认提示线隐藏并恢复",
+    "system_hidestatusbar_whenscreenrecord": "录屏开始、结束各核对一次；公开菜单隐藏该项",
+    "system_cc_show_stepcount": "打开控制中心；对照步数提供方与显示值",
+    "system_epm": "打开电源菜单；核对选项文本，确认和取消分开验证",
+    "system_statusbaricons_bluetoothicn": "蓝牙图标可见时，开关前后读取槽位可见性",
+    "system_statusbaricons_wifi": "Wi-Fi 已连接时，开关前后核对图标",
+    "system_statusbaricons_signal": "双卡在线；分别核对 Wi-Fi 连上和断开",
+    "system_statusbar_dualsimin2rows": "双卡在线；核对两路信号样式及数据卡切换",
+    "system_statusbar_mobiletype_single": "移动数据在线；核对网标位置及重复图标",
+    "system_statusbaricons_volte": "运营商启用 VoLTE 且图标可见时，比较开关前后",
+}
+OBSERVED = {
+    "system_hidestatusbar_whenscreenshot": "原版两种截图通过；Nuwa 系统截图通过",
+    "system_statusbaricons_bluetoothicn": "两版开启后蓝牙槽位为 HIDDEN",
+    "system_statusbar_mobiletype_single": "公开源码已处理旧容器缺失，布局待实机",
+    "system_cc_show_stepcount": "已确认依赖数据来源，SystemUI 的访问结果待实测",
+}
+RESTRICTED = ("disableintegrity", "downgrade", "removesecure", "nopassword", "untrusted", "disable_defraud")
+
+
+def translations():
+    result = {}
+    for locale in ("values", "values-zh-rCN"):
+        for file in sorted((RES / locale).glob("*.xml")):
+            for item in ElementTree.parse(file).getroot().findall("string"):
+                result[item.attrib["name"]] = "".join(item.itertext()).strip()
+    return result
+
+
+def attribute(node, name, default=""):
+    return node.get(ANDROID + name, default)
+
+
+def clean(value):
+    return " ".join(value.split()).replace("|", "\\|")
+
+
+def rows():
+    strings = translations()
+    for file in sorted((RES / "xml").glob("prefs_*.xml")):
+        for node in ElementTree.parse(file).iter():
+            raw = attribute(node, "key")
+            key = raw.removeprefix("pref_key_")
+            if raw == key or not key.startswith(PRODUCT_PREFIXES) or node.tag.endswith("Category"):
+                continue
+            title = attribute(node, "title", key)
+            title = strings.get(title.removeprefix("@string/"), title)
+            default = attribute(node, "defaultValue", "—")
+            target = TARGETS.get(key)
+            if target is None:
+                target = "SystemUI" if key.startswith(("system_statusbar", "system_cc_", "system_qs_")) else DEVICES[key.split("_", 1)[0]]
+            if key.startswith("system_statusbaricons_battery"):
+                target = "SystemUI 电池视图"
+            condition = SOURCE_HOOKS.get(key)
+            if condition is None:
+                depends_on = attribute(node, "dependency")
+                condition = ("开启 " + depends_on.removeprefix("pref_key_") + " 后，切换本项并比较 " + title
+                             if depends_on else "切换本项，复现并比较 " + title)
+            status = OBSERVED.get(key, "静态登记，待实机")
+            if any(token in key for token in RESTRICTED):
+                status = "静态登记，安全设置专项"
+            yield tuple(map(clean, (file.stem, title, key, default, target, condition, status)))
+
+
+def main():
+    entries = list(dict.fromkeys(rows()))
+    print("# Android 16 功能测试矩阵\n")
+    print(f"公开源码共登记 {len(entries)} 个设置入口，对应 {len({entry[2] for entry in entries})} 个不同设置键，含子项和默认关闭项。")
+    print("组件名含斜杠的行需要在实测时记录具体进程。现装测试版、维护版的观测结果见 [实机报告](nuwa-compatibility.md)。\n")
+    print("| 页面 | 项目 | 设置键 | 默认值 | 目标组件 | 触发及预期 | 状态 |")
+    print("|---|---|---|---|---|---|---|")
+    for entry in entries:
+        print("| " + " | ".join(entry) + " |")
+
+
+if __name__ == "__main__":
+    main()

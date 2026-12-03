@@ -18,6 +18,18 @@
 		app:theme="@style/AppToolbarStyle"
 		/>
 
+    <TextView
+        android:id="@+id/preference_sync_status"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:accessibilityLiveRegion="polite"
+        android:minHeight="40dp"
+        android:gravity="center_vertical"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:text="@string/pref_sync_disconnected"
+        android:textAppearance="?android:attr/textAppearanceSmall" />
+
 	<FrameLayout
 		android:id="@+id/fragment_container"
 		android:layout_width="match_parent"

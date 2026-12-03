@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name" translatable="false">Pengeek</string>
+    <string name="app_name" translatable="false">Pengeek Nuwa</string>
     <string name="app_slogan">Customize HyperOS to your liking</string>
     <string name="app_about">About</string>
     <string name="about_version">Version %1$s</string>
@@ -1025,4 +1025,9 @@
     <string name="system_cc_freeform_when_longclick_title">Open in freeform when longclick on tile</string>
     <string name="system_show_step_count_title">Show step count</string>
     <string name="system_cc_switch_ccandnotification_title">Switch control center and notification drawer</string>
+    <string name="pref_sync_disconnected">Waiting for LSPosed</string>
+    <string name="pref_sync_pending">Syncing module settings…</string>
+    <string name="pref_sync_retry">Sync failed. Tap to retry now.</string>
+    <string name="pref_sync_complete">Settings synced. Reload the affected process to apply.</string>
+    <string name="pref_import_summary">%1$d setting(s) will change. %2$d unsupported setting(s) will be skipped.</string>
 </resources>

@@ -8,9 +8,17 @@ import java.util.Locale;
 
 import name.monwf.customiuizer.utils.AppHelper;
 import name.monwf.customiuizer.utils.Helpers;
+import name.monwf.customiuizer.utils.PreferenceSync;
 
 
 public class MainApplication extends Application {
+	private PreferenceSync preferenceSync;
+
+	public synchronized PreferenceSync preferenceSync() {
+		if (preferenceSync == null) preferenceSync = new PreferenceSync(AppHelper.appPrefs);
+		return preferenceSync;
+	}
+
 	@Override
 	protected void attachBaseContext(Context base) {
 		Helpers.withinAppContext = true;

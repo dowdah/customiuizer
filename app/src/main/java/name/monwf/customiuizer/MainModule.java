@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.SharedPreferences.OnSharedPreferenceChangeListener;
 import android.provider.Settings;
+import android.os.Build;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -29,6 +30,8 @@ import name.monwf.customiuizer.mods.utils.ModuleHelper;
 import name.monwf.customiuizer.mods.utils.ResourceHooks;
 import name.monwf.customiuizer.mods.utils.XposedHelpers;
 import name.monwf.customiuizer.utils.PrefMap;
+
+import name.monwf.customiuizer.utils.Helpers;
 
 public class MainModule extends XposedModule {
 
@@ -87,6 +90,7 @@ public class MainModule extends XposedModule {
 
     @Override
     public void onSystemServerStarting(final SystemServerStartingParam lpparam) {
+        if (Build.VERSION.SDK_INT != 36) return;
         ModuleHelper.currentPackageName = "android";
         initPrefs();
         PackagePermissions.hook(lpparam);
@@ -162,7 +166,7 @@ public class MainModule extends XposedModule {
 
     @Override
     public void onPackageReady(final PackageReadyParam lpparam) {
-        if (!lpparam.isFirstPackage()) return;
+        if (Build.VERSION.SDK_INT != 36 || !lpparam.isFirstPackage()) return;
 
         String pkg = lpparam.getPackageName();
         if (
@@ -207,7 +211,7 @@ public class MainModule extends XposedModule {
         }
         if (pkg.equals("com.android.systemui")) {
             Context mContext = ModuleHelper.findContext(lpparam);
-            long restartTime = Settings.System.getLong(mContext.getContentResolver(), "systemui_restart_time", 0L);
+            long restartTime = Settings.System.getLong(mContext.getContentResolver(), Helpers.modulePkg + ".systemui_restart_time", 0L);
             long currentTime = java.lang.System.currentTimeMillis();
             MethodHook initStatusBarHook = new MethodHook() {
                 private boolean isHooked = false;

@@ -4,11 +4,14 @@
 
 客制化你的HyperOS
 
-支持基于`Android 17`以上的`HyperOS 4`，全新UI
+本维护分支面向小米 13 Pro（`nuwa`）的 Xiaomi.eu HyperOS 3 / Android 16，基于公开米客源码和 libxposed API 101 移植。独立包名为 `com.sheldon.pengeek.nuwa`。
+
+- [实机验证、构建与回退](docs/nuwa-compatibility.md)
+- [功能测试矩阵](docs/feature-matrix.md)
 
 > 感谢`Mikanoshi`的 [CustoMIUIzer](https://code.highspec.ru/Mikanoshi/CustoMIUIzer) 模块
 
-### 测试版下载
+### 上游测试版下载
 * [网盘](https://rz3kv5wa4g.jiandaoyun.com/dash/650e43a383027ec3225083e9)
 * [Telegram channel](https://t.me/pengeek)
 

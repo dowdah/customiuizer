@@ -1,34 +1,27 @@
 package name.monwf.customiuizer;
 
 import android.Manifest;
-import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.DialogInterface;
-import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.MenuItem;
 import android.widget.Toast;
+import android.widget.TextView;
 
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
 import androidx.fragment.app.Fragment;
 
-import java.util.HashSet;
-import java.util.Set;
 
-import io.github.libxposed.service.RemotePreferences;
-import io.github.libxposed.service.XposedService;
-import io.github.libxposed.service.XposedServiceHelper;
 import name.monwf.customiuizer.utils.AppHelper;
 import name.monwf.customiuizer.utils.Helpers;
 
 public class MainActivity extends AppCompatActivity {
 
     MainFragment mainFrag = null;
-    SharedPreferences.OnSharedPreferenceChangeListener prefsChanged;
 
     @Override
     protected void attachBaseContext(Context base) {
@@ -44,20 +37,15 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
-        if (AppHelper.remotePrefs == null) {
-            XposedServiceHelper.registerListener(new XposedServiceHelper.OnServiceListener() {
-                public void onServiceBind(XposedService service) {
-                    AppHelper.moduleActive = true;
-                    AppHelper.remotePrefs = (RemotePreferences) service.getRemotePreferences(AppHelper.prefsName + "_remote");
-                }
-                public void onServiceDied(XposedService service) {
-                    AppHelper.moduleActive = false;
-                    AppHelper.remotePrefs = null;
-                }
-            });
-        }
-
-//		Helpers.updateNewModsMarking(this);
+        var sync = ((MainApplication) getApplication()).preferenceSync();
+        TextView syncStatus = findViewById(R.id.preference_sync_status);
+        sync.status().observe(this, state -> syncStatus.setText(switch (state) {
+            case DISCONNECTED -> R.string.pref_sync_disconnected;
+            case PENDING -> R.string.pref_sync_pending;
+            case RETRYING -> R.string.pref_sync_retry;
+            case SYNCED -> R.string.pref_sync_complete;
+        }));
+        syncStatus.setOnClickListener(view -> sync.requestSync());
 
         Toolbar myToolbar = findViewById(R.id.mainActionBar);
         setSupportActionBar(myToolbar);
@@ -69,52 +57,6 @@ public class MainActivity extends AppCompatActivity {
             getSupportFragmentManager().beginTransaction().setReorderingAllowed(true).replace(R.id.fragment_container, mainFrag).commit();
         }
 
-        HashSet<String> ignoreKeys = new HashSet<>();
-        ignoreKeys.add("pref_key_miuizer_locale");
-        ignoreKeys.add("pref_key_miuizer_launchericon");
-        ignoreKeys.add("pref_key_miuizer_synced_from_lsposed");
-        prefsChanged = new SharedPreferences.OnSharedPreferenceChangeListener() {
-            @Override
-            public void onSharedPreferenceChanged(SharedPreferences sharedPreferences, String key) {
-                if (AppHelper.remotePrefs == null) return;
-//                AppHelper.log("app changed key: " + key);
-                if (key == null) {
-                    RemotePreferences.Editor prefEdit = AppHelper.remotePrefs.edit();
-                    for (String remoteKey:AppHelper.remotePrefs.getAll().keySet()) {
-                        prefEdit.remove(remoteKey);
-                    }
-                    prefEdit.apply();
-                    return ;
-                }
-                if (ignoreKeys.contains(key)) return;
-                Object val = sharedPreferences.getAll().get(key);
-                RemotePreferences.Editor prefEdit = AppHelper.remotePrefs.edit();
-                if (val == null) {
-                    prefEdit.remove(key);
-                }
-                else if (val instanceof Boolean) {
-                    prefEdit.putBoolean(key, (Boolean) val);
-                }
-                else if (val instanceof Float) {
-                    prefEdit.putFloat(key, (Float)val);
-                }
-                else if (val instanceof Integer) {
-                    prefEdit.putInt(key, (Integer) val);
-                }
-                else if (val instanceof Long) {
-                    prefEdit.putLong(key, (Long) val);
-                }
-                else if (val instanceof String) {
-                    prefEdit.putString(key, (String) val);
-                }
-                else if (val instanceof Set<?>) {
-                    prefEdit.putStringSet(key, (Set<String>) val);
-                }
-                prefEdit.apply();
-            }
-        };
-
-        AppHelper.appPrefs.registerOnSharedPreferenceChangeListener(prefsChanged);
     }
 
     public void navToSubFragment(Fragment fragment, Bundle args, AppHelper.SettingsType settingsType, AppHelper.ActionBarType abType, int titleResId, int contentResId) {
@@ -132,16 +74,6 @@ public class MainActivity extends AppCompatActivity {
     public void onSaveInstanceState(Bundle savedInstanceState) {
         getSupportFragmentManager().putFragment(savedInstanceState, "mainFrag", mainFrag);
         super.onSaveInstanceState(savedInstanceState);
-    }
-
-    @SuppressLint("ApplySharedPref")
-    protected void onDestroy() {
-        try {
-            if (prefsChanged != null) AppHelper.appPrefs.unregisterOnSharedPreferenceChangeListener(prefsChanged);
-        } catch (Throwable t) {
-            t.printStackTrace();
-        }
-        super.onDestroy();
     }
 
     @Override
