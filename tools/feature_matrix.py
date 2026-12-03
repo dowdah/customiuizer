@@ -64,18 +64,26 @@ OBSERVED = {
     "system_statusbar_netspeed_atleft": "原生网速位置选项，米客独立指示器固定在右侧",
     "system_netspeed_independent": "系统原生网速关闭，Wi-Fi 与移动数据右侧读数均更新",
     "system_statusbar_clock_show_seconds": "实机状态栏秒数正常刷新",
-    "system_cc_volume_showpct": "开关已同步，音量面板出现，百分比显示待确认",
+    "system_cc_volume_showpct": "已适配新版音量状态访问方法，实机拖动出现百分比，关闭后消失",
+    "system_statusbaricons_battery2": "状态栏及锁屏保留电池轮廓并隐藏内嵌数字，控制中心仍显示电量",
+    "system_statusbaricons_battery3": "实机充电时确认闪电图标可隐藏",
+    "system_cc_hideoperator_delimiter": "实机隐藏分隔线并保留运营商名称",
+    "system_qs_hideoperator": "同一进程重建布局后实机确认运营商名称隐藏",
+    "system_lsalarm": "已同步并实机确认显示下一次闹钟",
+    "system_notifimportance": "已同步，系统设置作用域内可打开四级重要程度选择器",
+    "launcher_disable_log": "已同步，维护版作用域内桌面进程重载正常，统计行为待独立验证",
     "system_statusbaricons_wifi": "保持 Wi-Fi 连接，图标隐藏与恢复对照通过",
     "system_cc_hide_edit": "控制中心底部编辑按钮隐藏与恢复对照通过",
     "system_hidestatusbar_whenscreenshot": "原版两种截图通过；Nuwa 系统截图开关对照通过",
     "controls_hidenavbar_whenscreenshot": "已适配当前导航栏视图，系统截图中底部手势线隐藏",
     "system_statusbaricons_bluetoothicn": "原版恢复通过；Nuwa 蓝牙槽位开关对照通过",
     "system_statusbar_mobiletype_single": "公开源码已处理旧容器缺失，布局待实机",
-    "system_cc_show_stepcount": "已确认依赖数据来源，SystemUI 的访问结果待实测",
+    "system_cc_show_stepcount": "已适配当前布局，实机未显示有效步数，数据源待确认",
 }
 RESTRICTED = (
     "disableintegrity", "downgrade", "removesecure", "nopassword", "untrusted", "disable_defraud",
     "disable_strongauth", "skip_interceptperm", "skip_securityscan", "wifipassword", "miuiinstaller",
+    "statusbaricons_ble_unlock", "various_disableapp", "various_restrictapp", "installer_purify",
 )
 
 

@@ -75,7 +75,7 @@
 | prefs_launcher | 捏动作 | launcher_pinch | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 捏动作 | 静态登记，待实机 |
 | prefs_launcher | 扩展动作 | launcher_spread | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 扩展动作 | 静态登记，待实机 |
 | prefs_launcher | 错误修复 | launcher_cat_bugfixes | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 错误修复 | 静态登记，待实机 |
-| prefs_launcher | 禁用日志和统计 | launcher_disable_log | true | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 禁用日志和统计 | 静态登记，待实机 |
+| prefs_launcher | 禁用日志和统计 | launcher_disable_log | true | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 禁用日志和统计 | 已同步，维护版作用域内桌面进程重载正常，统计行为待独立验证 |
 | prefs_launcher | 修复应用信息 | launcher_fixlaunch | false | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 修复应用信息 | 静态登记，待实机 |
 | prefs_launcher | 其他 | launcher_cat_other | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 其他 | 静态登记，待实机 |
 | prefs_launcher | 无限滚动 | launcher_infinitescroll | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 无限滚动 | 静态登记，待实机 |
@@ -118,7 +118,7 @@
 | prefs_system | 禁用高音量警告 | system_nosafevolume | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 禁用高音量警告 | 静态登记，待实机 |
 | prefs_system | 禁用闪避 | system_noducking | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 禁用闪避 | 静态登记，待实机 |
 | prefs_system | 即时音量调整 | system_firstpress | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 即时音量调整 | 静态登记，待实机 |
-| prefs_system | 显示声音百分比 | system_cc_volume_showpct | false | SystemUI | 切换本项，复现并比较 显示声音百分比 | 开关已同步，音量面板出现，百分比显示待确认 |
+| prefs_system | 显示声音百分比 | system_cc_volume_showpct | false | SystemUI | 切换本项，复现并比较 显示声音百分比 | 已适配新版音量状态访问方法，实机拖动出现百分比，关闭后消失 |
 | prefs_system | 扩展计时器 | system_volumetimer | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 扩展计时器 | 静态登记，待实机 |
 | prefs_system | 隐藏铃声模式按钮 | system_volume_hide_ringermode | — | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 隐藏铃声模式按钮 | 静态登记，待实机 |
 | prefs_system | 音乐可视化 | system_visualizer_cat | — | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 音乐可视化 | 静态登记，待实机 |
@@ -181,7 +181,7 @@
 | prefs_system | 允许在锁屏上显示 | system_allownotifonkeyguard | — | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 允许在锁屏上显示 | 静态登记，待实机 |
 | prefs_system | 允许作为悬浮通知 | system_allownotiffloat | — | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 允许作为悬浮通知 | 静态登记，待实机 |
 | prefs_system | 允许修改任何应用的通知 | system_disableanynotif | — | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 允许修改任何应用的通知 | 静态登记，待实机 |
-| prefs_system | 开放通知的重要程度 | system_notifimportance | true | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 开放通知的重要程度 | 静态登记，待实机 |
+| prefs_system | 开放通知的重要程度 | system_notifimportance | true | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 开放通知的重要程度 | 已同步，系统设置作用域内可打开四级重要程度选择器 |
 | prefs_system | 禁止通知折叠为历史通知 | system_notif_disable_fold | — | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 禁止通知折叠为历史通知 | 静态登记，待实机 |
 | prefs_system | 禁用设备通知 | system_notif_disable_strong_toast | — | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 禁用设备通知 | 静态登记，待实机 |
 | prefs_system | 总是 | system_notif_disable_strong_toast_always | true | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 总是 | 静态登记，待实机 |
@@ -205,9 +205,9 @@
 | prefs_system | 刷新频率开关 | system_cc_fpstile | false | SystemUI | 切换本项，复现并比较 刷新频率开关 | 静态登记，待实机 |
 | prefs_system | 隐藏日期 | system_cc_hidedate | — | SystemUI | 切换本项，复现并比较 隐藏日期 | 静态登记，待实机 |
 | prefs_system | 自定义日期格式 | system_cc_dateformat |  | SystemUI | 开启 system_cc_hidedate 后，切换本项并比较 自定义日期格式 | 静态登记，待实机 |
-| prefs_system | 隐藏运营商名称 | system_qs_hideoperator | false | SystemUI | 切换本项，复现并比较 隐藏运营商名称 | 静态登记，待实机 |
-| prefs_system | 隐藏运营商名称之间的分隔线 | system_cc_hideoperator_delimiter | false | SystemUI | 切换本项，复现并比较 隐藏运营商名称之间的分隔线 | 静态登记，待实机 |
-| prefs_system | 显示步数 | system_cc_show_stepcount | false | SystemUI + 小米健康 | 打开控制中心；对照步数提供方与显示值 | 已确认依赖数据来源，SystemUI 的访问结果待实测 |
+| prefs_system | 隐藏运营商名称 | system_qs_hideoperator | false | SystemUI | 切换本项，复现并比较 隐藏运营商名称 | 同一进程重建布局后实机确认运营商名称隐藏 |
+| prefs_system | 隐藏运营商名称之间的分隔线 | system_cc_hideoperator_delimiter | false | SystemUI | 切换本项，复现并比较 隐藏运营商名称之间的分隔线 | 实机隐藏分隔线并保留运营商名称 |
+| prefs_system | 显示步数 | system_cc_show_stepcount | false | SystemUI + 小米健康 | 打开控制中心；对照步数提供方与显示值 | 已适配当前布局，实机未显示有效步数，数据源待确认 |
 | prefs_system | 点击磁贴后自动收起 | system_cc_collapse_after_clicked | false | SystemUI | 切换本项，复现并比较 点击磁贴后自动收起 | 静态登记，待实机 |
 | prefs_system | 长按磁贴时以小窗打开 | system_cc_freeform_when_longclick | false | SystemUI | 切换本项，复现并比较 长按磁贴时以小窗打开 | 静态登记，待实机 |
 | prefs_system | 隐藏编辑按钮 | system_cc_hide_edit | false | SystemUI | 切换本项，复现并比较 隐藏编辑按钮 | 控制中心底部编辑按钮隐藏与恢复对照通过 |
@@ -294,7 +294,7 @@
 | prefs_system | 相册截图目录 | system_gallery_screenshots_path | 1 | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 相册截图目录 | 静态登记，待实机 |
 | prefs_system | 折叠对话框 | system_volumeblur_collapsed | 0 | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 折叠对话框 | 静态登记，待实机 |
 | prefs_system | 展开对话框 | system_volumeblur_expanded | 0 | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 展开对话框 | 静态登记，待实机 |
-| prefs_system_alarmonlock | 启用模块 | system_lsalarm | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 启用模块 | 静态登记，待实机 |
+| prefs_system_alarmonlock | 启用模块 | system_lsalarm | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 启用模块 | 已同步并实机确认显示下一次闹钟 |
 | prefs_system_alarmonlock | 显示全部闹钟 | system_lsalarm_all | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 显示全部闹钟 | 静态登记，待实机 |
 | prefs_system_alarmonlock | 显示格式 | system_lsalarm_format | 1 | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 显示格式 | 静态登记，待实机 |
 | prefs_system_albumartonlock | 启用模块 | system_albumartonlock | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 启用模块 | 静态登记，待实机 |
@@ -380,15 +380,15 @@
 | prefs_system_detailednetspeed | 水平对齐 | system_detailednetspeed_align | 1 | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 水平对齐 | 静态登记，待实机 |
 | prefs_system_hideicons | 电池图片 | system_statusbaricons_battery1 | false | SystemUI 电池视图 | 切换本项，复现并比较 电池图片 | Nuwa 0.1.1 实机确认电池图片可隐藏 |
 | prefs_system_hideicons | 电池百分比符号 | system_statusbaricons_battery4 | false | SystemUI 电池视图 | 切换本项，复现并比较 电池百分比符号 | 静态登记，待实机 |
-| prefs_system_hideicons | 隐藏电量文字但显示在控制中心 | system_statusbaricons_battery2 | false | SystemUI 电池视图 | 切换本项，复现并比较 隐藏电量文字但显示在控制中心 | 静态登记，待实机 |
-| prefs_system_hideicons | 充电指示器 | system_statusbaricons_battery3 | false | SystemUI 电池视图 | 切换本项，复现并比较 充电指示器 | 静态登记，待实机 |
+| prefs_system_hideicons | 隐藏电量文字但显示在控制中心 | system_statusbaricons_battery2 | false | SystemUI 电池视图 | 切换本项，复现并比较 隐藏电量文字但显示在控制中心 | 状态栏及锁屏保留电池轮廓并隐藏内嵌数字，控制中心仍显示电量 |
+| prefs_system_hideicons | 充电指示器 | system_statusbaricons_battery3 | false | SystemUI 电池视图 | 切换本项，复现并比较 充电指示器 | 实机充电时确认闪电图标可隐藏 |
 | prefs_system_hideicons | 隐私指示 | system_statusbaricons_privacy_prompt | — | SystemUI | 切换本项，复现并比较 隐私指示 | 静态登记，待实机 |
 | prefs_system_hideicons | 时钟 | system_statusbaricons_clock | false | SystemUI | 切换本项，复现并比较 时钟 | 静态登记，待实机 |
 | prefs_system_hideicons | 闹钟 | system_statusbaricons_alarm | false | SystemUI | 切换本项，复现并比较 闹钟 | 静态登记，待实机 |
 | prefs_system_hideicons | 选择闹钟图标的可见性 | system_statusbaricons_alarmn | 0 | SystemUI | 开启 system_statusbaricons_alarm 后，切换本项并比较 选择闹钟图标的可见性 | 静态登记，待实机 |
 | prefs_system_hideicons | 蓝牙 | system_statusbaricons_bluetoothicn | false | SystemUI 蓝牙槽位 | 蓝牙图标可见时，开关前后读取槽位可见性 | 原版恢复通过；Nuwa 蓝牙槽位开关对照通过 |
 | prefs_system_hideicons | 蓝牙电量 | system_statusbaricons_btbattery | false | SystemUI | 切换本项，复现并比较 蓝牙电量 | 静态登记，待实机 |
-| prefs_system_hideicons | 蓝牙设备解锁 | system_statusbaricons_ble_unlock | false | SystemUI | 切换本项，复现并比较 蓝牙设备解锁 | 静态登记，待实机 |
+| prefs_system_hideicons | 蓝牙设备解锁 | system_statusbaricons_ble_unlock | false | SystemUI | 切换本项，复现并比较 蓝牙设备解锁 | 静态登记，安全设置专项 |
 | prefs_system_hideicons | 移动网络信号 | system_statusbaricons_signal | false | SystemUI 移动信号视图 | 双卡在线；分别核对 Wi-Fi 连上和断开 | Wi-Fi 条件下双卡视图开关对照通过；始终隐藏模式待验 |
 | prefs_system_hideicons | 仅连接至Wi-Fi时 | system_statusbaricons_signal_wificonnected | false | SystemUI | 双卡在线并开启信号隐藏；同进程核对 Wi-Fi 连接、断开、重连 | 开启时连接隐藏、断开恢复、重连隐藏；关闭后三态均可见 |
 | prefs_system_hideicons | 非上网卡 | system_statusbaricons_sim_nodata | false | SystemUI | 切换本项，复现并比较 非上网卡 | 静态登记，待实机 |
@@ -561,7 +561,7 @@
 | prefs_various | 扫描时禁止应用远程检测 | various_disable_defraud_apps_detect | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 扫描时禁止应用远程检测 | 静态登记，安全设置专项 |
 | prefs_various | 允许其更新系统应用 | various_miuiinstaller | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 允许其更新系统应用 | 静态登记，安全设置专项 |
 | prefs_various | 显示安装包信息 | various_installappinfo | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 显示安装包信息 | 静态登记，待实机 |
-| prefs_various | 净化安装过程 | various_installer_purify | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 净化安装过程 | 静态登记，待实机 |
+| prefs_various | 净化安装过程 | various_installer_purify | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 净化安装过程 | 静态登记，安全设置专项 |
 | prefs_various | 跳过开启特殊权限的倒计时 | various_skip_interceptperm | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 跳过开启特殊权限的倒计时 | 静态登记，安全设置专项 |
 | prefs_various | 默认打开 | various_replace_defaultopen_with_openbydefault | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 默认打开 | 静态登记，待实机 |
 | prefs_various | 跳过安全体检 | various_skip_securityscan | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 跳过安全体检 | 静态登记，安全设置专项 |
@@ -574,8 +574,8 @@
 | prefs_various | 从浮动通知接听电话时不进入全屏(除桌面) | various_answerinheadup | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 从浮动通知接听电话时不进入全屏(除桌面) | 静态登记，待实机 |
 | prefs_various | 显示通话界面 | various_showcallui | 0 | 系统框架 / 对应系统应用 | 切换本项，复现并比较 显示通话界面 | 静态登记，待实机 |
 | prefs_various | 通话时屏幕亮度 | various_calluibright_cat | — | 系统框架 / 对应系统应用 | 切换本项，复现并比较 通话时屏幕亮度 | 静态登记，待实机 |
-| prefs_various | 全限制 | various_restrictapp | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 全限制 | 静态登记，待实机 |
-| prefs_various | 应用状态控制 | various_disableapp | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 应用状态控制 | 静态登记，待实机 |
+| prefs_various | 全限制 | various_restrictapp | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 全限制 | 静态登记，安全设置专项 |
+| prefs_various | 应用状态控制 | various_disableapp | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 应用状态控制 | 静态登记，安全设置专项 |
 | prefs_various | 隐藏应用信息页面的举报按钮 | various_hide_report_ondetails | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 隐藏应用信息页面的举报按钮 | 静态登记，待实机 |
 | prefs_various | 显示附加应用详情 | various_appdetails | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 显示附加应用详情 | 静态登记，待实机 |
 | prefs_various | 已安装应用的初始排列顺序 | various_appsort | 1 | 系统框架 / 对应系统应用 | 切换本项，复现并比较 已安装应用的初始排列顺序 | 静态登记，待实机 |

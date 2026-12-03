@@ -6,8 +6,8 @@ if (signingFile != null) {
     file(signingFile).withReader('UTF-8') { signingProperties.load(it) }
 }
 
-def lastVersion = 11
-def lastVersionName = "0.1.10-nuwa"
+def lastVersion = 14
+def lastVersionName = "0.1.13-nuwa"
 
 android {
     namespace "name.monwf.customiuizer"

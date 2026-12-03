@@ -33,7 +33,10 @@ import android.content.res.ColorStateList;
 import android.content.res.Resources;
 import android.content.res.TypedArray;
 import android.graphics.Bitmap;
+import android.graphics.BlendMode;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
@@ -2290,22 +2293,19 @@ public class System {
         boolean hideNormalPercentage = MainModule.mPrefs.getBoolean("system_statusbaricons_battery2");
         int batteryId = ResourceHooks.getFakeResId("batterview_in_statusbar");
         if (hideNormalPercentage) {
-            ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.phone.MiuiPhoneStatusBarView", lpparam.getClassLoader(), "onFinishInflate", new MethodHook() {
+            MethodHook tagStatusBarBattery = new MethodHook() {
                 @Override
-                protected void after(final MethodHookParam param) throws Throwable {
-                    View mBatteryView = (View) XposedHelpers.getObjectField(param.getThisObject(), "mBattery");
-                    mBatteryView.setTag(batteryId, true);
+                protected void after(MethodHookParam param) {
+                    if (!(param.getThisObject() instanceof View bar)) return;
+                    View battery = SystemUI.findStatusBarView(bar, "battery");
+                    if (battery != null) battery.setTag(batteryId, true);
                 }
-            });
-            ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.phone.KeyguardStatusBarView", lpparam.getClassLoader(), "onFinishInflate", new MethodHook() {
-                @Override
-                protected void after(final MethodHookParam param) throws Throwable {
-                    ViewGroup mSystemIconsContainer = (ViewGroup) XposedHelpers.getObjectField(param.getThisObject(), "mSystemIconsContainer");
-                    int batteryResId = mSystemIconsContainer.getResources().getIdentifier("battery", "id", "com.android.systemui");
-                    View mBatteryView = mSystemIconsContainer.findViewById(batteryResId);
-                    mBatteryView.setTag(batteryId, true);
-                }
-            });
+            };
+            ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.phone.MiuiPhoneStatusBarView",
+                    lpparam.getClassLoader(), "onFinishInflate", tagStatusBarBattery);
+            ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.phone.KeyguardStatusBarView",
+                    lpparam.getClassLoader(), "onFinishInflate", tagStatusBarBattery);
+            hideEmbeddedBatteryPercentage(lpparam.getClassLoader(), batteryId);
         }
         ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.views.MiuiBatteryMeterView", lpparam.getClassLoader(), "updateChargeAndText", new MethodHook() {
             @Override
@@ -2333,6 +2333,47 @@ public class System {
                 }
             }
         });
+    }
+
+    private static void hideEmbeddedBatteryPercentage(ClassLoader loader, int batteryId) {
+        Method draw = findMethodExactIfExists("com.android.systemui.statusbar.views.MiuiHollowBatteryMeterIconView",
+                loader, "onDraw", Canvas.class);
+        if (draw == null) return;
+        XposedHelpers.moduleInst.hook(draw).intercept(chain -> {
+            View icon = (View) chain.getThisObject();
+            boolean statusBar = false;
+            for (var parent = icon.getParent(); parent instanceof View view; parent = view.getParent()) {
+                if (Boolean.TRUE.equals(view.getTag(batteryId))) {
+                    statusBar = true;
+                    break;
+                }
+            }
+            if (!statusBar) return chain.proceed();
+
+            BatteryTextPaint text = BatteryTextPaint.hide(ModuleHelper.getObjectFieldSilently(icon, "textPaint"));
+            BatteryTextPaint hollow = BatteryTextPaint.hide(ModuleHelper.getObjectFieldSilently(icon, "hollowTextPaint"));
+            try {
+                return chain.proceed();
+            } finally {
+                if (hollow != null) hollow.restore();
+                if (text != null) text.restore();
+            }
+        });
+    }
+
+    private record BatteryTextPaint(Paint paint, int alpha, BlendMode blend) {
+        static BatteryTextPaint hide(Object candidate) {
+            if (!(candidate instanceof Paint paint)) return null;
+            BatteryTextPaint original = new BatteryTextPaint(paint, paint.getAlpha(), paint.getBlendMode());
+            paint.setBlendMode(BlendMode.SRC_OVER);
+            paint.setAlpha(0);
+            return original;
+        }
+
+        void restore() {
+            paint.setBlendMode(blend);
+            paint.setAlpha(alpha);
+        }
     }
 
     private static boolean lastState = false;

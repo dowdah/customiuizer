@@ -2269,6 +2269,11 @@ public class SystemUI {
 
     public static void CCCarrierAndStepsHook(PackageReadyParam lpparam) {
         Class<?> MiuiCarrierTextLayoutClass = findClassIfExists("com.android.systemui.controlcenter.shade.MiuiCarrierTextLayout", lpparam.getClassLoader());
+        Class<?> modernCarrier = findClassIfExists("com.android.systemui.controlcenter.shade.ControlCenterCarrierText", lpparam.getClassLoader());
+        if (MiuiCarrierTextLayoutClass != null && modernCarrier != null) {
+            hookModernCarrierLayout(MiuiCarrierTextLayoutClass, modernCarrier);
+            return;
+        }
         boolean newCarrierText = MiuiCarrierTextLayoutClass != null;
         Class<?> CarrierTextClass = findClass("com.android.keyguard.CarrierText", lpparam.getClassLoader());
         Field mCallback = XposedHelpers.findField(CarrierTextClass, "mCarrierTextCallback");
@@ -2396,6 +2401,64 @@ public class SystemUI {
                     }
                 });
             }
+        }
+    }
+
+    private static void hookModernCarrierLayout(Class<?> layout, Class<?> carrier) {
+        Method getTextView = XposedHelpers.findMethodExactIfExists(carrier, "getCarrierTextView");
+        Map<View, Float> hiddenViews = new WeakHashMap<>();
+        Set<View> headers = Collections.newSetFromMap(new WeakHashMap<>());
+        Handler main = new Handler(Looper.getMainLooper());
+        ModuleHelper.observePreferenceChange(new ModuleHelper.PreferenceObserver() {
+            @Override
+            public void onChange(String key) {
+                if ("pref_key_system_qs_hideoperator".equals(key) || "pref_key_system_cc_hideoperator_delimiter".equals(key)
+                        || "pref_key_system_cc_show_stepcount".equals(key)) {
+                    main.post(() -> {
+                        for (View view : headers) {
+                            if (view != null && view.isAttachedToWindow()) view.requestLayout();
+                        }
+                    });
+                }
+            }
+        });
+        ModuleHelper.findAndHookMethod(layout, "onMeasure", int.class, int.class, new MethodHook() {
+            @Override
+            protected void after(MethodHookParam param) throws ReflectiveOperationException {
+                boolean hideOperator = MainModule.mPrefs.getBoolean("system_qs_hideoperator");
+                boolean hideDelimiter = hideOperator || MainModule.mPrefs.getBoolean("system_cc_hideoperator_delimiter");
+                boolean showSteps = MainModule.mPrefs.getBoolean("system_cc_show_stepcount");
+                View header = (View) param.getThisObject();
+                headers.add(header);
+                Object left = ModuleHelper.getObjectFieldSilently(header, "leftCarrierTextView");
+                Object right = ModuleHelper.getObjectFieldSilently(header, "rightCarrierTextView");
+                Object lead = carrier.isInstance(left) ? left : right;
+                Object text = getTextView != null && carrier.isInstance(lead) ? getTextView.invoke(lead) : null;
+                boolean hasSteps = false;
+                if (text instanceof TextView carrierText) {
+                    if (showSteps) hasSteps = StepCounterController.bindModernCarrier(carrierText, hideOperator);
+                    else StepCounterController.unbindModernCarrier(carrierText);
+                }
+                setCarrierViewHidden(hiddenViews, left, hideOperator && !(hasSteps && lead == left));
+                setCarrierViewHidden(hiddenViews, right, hideOperator && !(hasSteps && lead == right));
+                if (carrier.isInstance(lead)) {
+                    setCarrierViewHidden(hiddenViews, ModuleHelper.getObjectFieldSilently(lead, "hdText"), hideOperator);
+                    setCarrierViewHidden(hiddenViews, ModuleHelper.getObjectFieldSilently(lead, "plusText"), hideOperator);
+                }
+                setCarrierViewHidden(hiddenViews, ModuleHelper.getObjectFieldSilently(header, "carrierSeparatorView"), hideDelimiter);
+                setCarrierViewHidden(hiddenViews, ModuleHelper.getObjectFieldSilently(header, "carrierSeparatorText"), hideDelimiter);
+            }
+        });
+    }
+
+    private static void setCarrierViewHidden(Map<View, Float> hiddenViews, Object item, boolean hidden) {
+        if (!(item instanceof View view)) return;
+        if (hidden) {
+            hiddenViews.putIfAbsent(view, view.getAlpha());
+            view.setAlpha(0f);
+        } else {
+            Float alpha = hiddenViews.remove(view);
+            if (alpha != null) view.setAlpha(alpha);
         }
     }
 
@@ -4040,62 +4103,62 @@ public class SystemUI {
         });
     }
     public static void ShowVolumePctHook(ClassLoader pluginLoader) {
-        Class<?> MiuiVolumeDialogImpl = findClassIfExists("com.android.systemui.miui.volume.VolumePanelViewController", pluginLoader);
-        ModuleHelper.findAndHookMethod(MiuiVolumeDialogImpl, "showVolumePanelH", int.class, new MethodHook() {
+        Class<?> panelController = findClassIfExists("com.android.systemui.miui.volume.VolumePanelViewController", pluginLoader);
+        Class<?> columnClass = findClassIfExists("com.android.systemui.miui.volume.VolumeColumn", pluginLoader);
+        if (panelController == null || columnClass == null) return;
+        Method getState = XposedHelpers.findMethodExactIfExists(columnClass, "getSs");
+        Method getStream = XposedHelpers.findMethodExactIfExists(columnClass, "getStream");
+        Method progressToLevel = XposedHelpers.findMethodExactIfExists(
+                "miui.systemui.util.VolumeUtils", pluginLoader, "progressToLevel", int.class, int.class);
+
+        ModuleHelper.findAndHookMethod(panelController, "showVolumePanelH", int.class, new MethodHook() {
             @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                View mDialogView = (View) XposedHelpers.getObjectField(param.getThisObject(), "mVolumeView");
-                FrameLayout windowView = (FrameLayout) mDialogView.getParent();
-                initPct(windowView, 3);
+            protected void after(MethodHookParam param) {
+                if (!MainModule.mPrefs.getBoolean("system_cc_volume_showpct")) return;
+                Object dialog = ModuleHelper.getObjectFieldSilently(param.getThisObject(), "mVolumeView");
+                if (dialog instanceof View view && view.getParent() instanceof FrameLayout window) {
+                    initPct(window, 3);
+                }
             }
         });
 
-        ModuleHelper.findAndHookMethod(MiuiVolumeDialogImpl, "dismissH", int.class, new MethodHook() {
+        ModuleHelper.findAndHookMethod(panelController, "dismissH", int.class, new MethodHook() {
             @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                removePct(mPct);
+            protected void after(MethodHookParam param) {
+                if (mPct != null && Integer.valueOf(3).equals(mPct.getTag())) removePct(mPct);
             }
         });
 
         ModuleHelper.hookAllMethods("com.android.systemui.miui.volume.VolumePanelViewController$VolumeSeekBarChangeListener", pluginLoader, "onProgressChanged", new MethodHook() {
-            private int nowLevel = -233;
             @Override
             protected void after(final MethodHookParam param) throws Throwable {
-                if (nowLevel == (int)param.getArgs()[1]) return;
-                int pctTag = 0;
-                if (mPct != null && mPct.getTag() != null) {
-                    pctTag = (int) mPct.getTag();
-                }
-                if (pctTag != 3 || mPct == null) return;
-                Object mColumn = XposedHelpers.getObjectField(param.getThisObject(), "mColumn");
-                Object ss = XposedHelpers.getObjectField(mColumn, "ss");
-                if (ss == null) return;
-                if (XposedHelpers.getIntField(mColumn, "stream") == 10) return;
+                if (!MainModule.mPrefs.getBoolean("system_cc_volume_showpct")
+                        || mPct == null || !Integer.valueOf(3).equals(mPct.getTag())
+                        || param.getArgsCount() != 3 || !(param.getArgs()[0] instanceof SeekBar seekBar)) return;
+                Object column = ModuleHelper.getObjectFieldSilently(param.getThisObject(), "mColumn");
+                if (!columnClass.isInstance(column)) return;
+                Object stream = getStream == null ? ModuleHelper.getObjectFieldSilently(column, "stream") : getStream.invoke(column);
+                if (!(stream instanceof Integer) || Integer.valueOf(AudioManager.STREAM_ACCESSIBILITY).equals(stream)) return;
+                Object state = getState == null ? ModuleHelper.getObjectFieldSilently(column, "ss") : getState.invoke(column);
+                if (state == null || state == ModuleHelper.NOT_EXIST_SYMBOL) return;
 
-                boolean fromUser = (boolean) param.getArgs()[2];
-                int currentLevel;
-                if (fromUser) {
-                    currentLevel = (int)param.getArgs()[1];
+                int progress = seekBar.getProgress();
+                if (!Boolean.TRUE.equals(param.getArgs()[2])) {
+                    Object animator = ModuleHelper.getObjectFieldSilently(column, "anim");
+                    if (!(animator instanceof ObjectAnimator animation) || !animation.isRunning()) return;
+                    Object target = ModuleHelper.getObjectFieldSilently(column, "animTargetProgress");
+                    if (target instanceof Integer value) progress = value;
                 }
-                else {
-                    ObjectAnimator anim = (ObjectAnimator) XposedHelpers.getObjectField(mColumn, "anim");
-                    if (anim == null || !anim.isRunning()) return;
-                    currentLevel = XposedHelpers.getIntField(mColumn, "animTargetProgress");
-                }
-                nowLevel = currentLevel;
-                mPct.setVisibility(View.VISIBLE);
-                int levelMin = XposedHelpers.getIntField(ss, "levelMin");
-                if (levelMin > 0 && currentLevel < levelMin * 1000) {
-                    currentLevel = levelMin * 1000;
-                }
-                SeekBar seekBar = (SeekBar) param.getArgs()[0];
                 int max = seekBar.getMax();
                 int maxLevel = max / 1000;
-                if (currentLevel != 0) {
-                    int i3 = maxLevel - 1;
-                    currentLevel = currentLevel == max ? maxLevel : (currentLevel * i3 / max) + 1;
-                }
-                mPct.setText(((currentLevel * 100) / maxLevel) + "%");
+                if (maxLevel <= 0) return;
+                Object minimum = ModuleHelper.getObjectFieldSilently(state, "levelMin");
+                int minLevel = minimum instanceof Integer level ? level : 0;
+                progress = Math.max(0, Math.min(max, Math.max(progress, minLevel * 1000)));
+                int level = progressToLevel != null ? (int) progressToLevel.invoke(null, max, progress)
+                        : progress == 0 ? 0 : progress == max ? maxLevel : (progress * (maxLevel - 1) / max) + 1;
+                mPct.setText(Math.max(0, Math.min(100, level * 100 / maxLevel)) + "%");
+                mPct.setVisibility(View.VISIBLE);
             }
         });
     }
