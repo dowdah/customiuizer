@@ -41,8 +41,14 @@ SOURCE_HOOKS = {
     "system_statusbaricons_volte": "运营商启用 VoLTE 且图标可见时，比较开关前后",
 }
 OBSERVED = {
-    "system_hidestatusbar_whenscreenshot": "原版两种截图通过；Nuwa 系统截图通过",
-    "system_statusbaricons_bluetoothicn": "两版开启后蓝牙槽位为 HIDDEN",
+    "system_statusbaricons_battery1": "Nuwa 0.1.1 实机确认电池图片可隐藏",
+    "system_statusbaricons_volte": "原开关对照使运营商策略 hideVolte 生效；独立图标外观待验",
+    "system_statusbaricons_signal": "已识别 Android 16 的 Pair 状态，未知模型安全回退",
+    "system_statusbaricons_signal_wificonnected": "Wi-Fi 已连接时图标仍可能显示，未通过",
+    "system_statusbaricons_wifi": "保持 Wi-Fi 连接，图标隐藏与恢复对照通过",
+    "system_cc_hide_edit": "控制中心底部编辑按钮隐藏与恢复对照通过",
+    "system_hidestatusbar_whenscreenshot": "原版两种截图通过；Nuwa 系统截图开关对照通过",
+    "system_statusbaricons_bluetoothicn": "原版恢复通过；Nuwa 蓝牙槽位开关对照通过",
     "system_statusbar_mobiletype_single": "公开源码已处理旧容器缺失，布局待实机",
     "system_cc_show_stepcount": "已确认依赖数据来源，SystemUI 的访问结果待实测",
 }

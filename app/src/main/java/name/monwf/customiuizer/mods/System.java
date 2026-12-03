@@ -2266,13 +2266,24 @@ public class System {
     }
 
     public static void HideIconsBattery1Hook(PackageReadyParam lpparam) {
-        ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.views.MiuiBatteryMeterView", lpparam.getClassLoader(), "updateAll$1", new MethodHook() {
+        String batteryClass = "com.android.systemui.statusbar.views.MiuiBatteryMeterView";
+        ClassLoader loader = lpparam.getClassLoader();
+        MethodHook hideIcons = new MethodHook() {
             @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                ImageView mBatteryIconView = (ImageView)XposedHelpers.getObjectField(param.getThisObject(), "mBatteryIconView");
-                mBatteryIconView.setVisibility(View.GONE);
+            protected void after(MethodHookParam param) {
+                Object meter = param.getThisObject();
+                Object regular = ModuleHelper.getObjectFieldSilently(meter, "mBatteryIconView");
+                Object hollow = ModuleHelper.getObjectFieldSilently(meter, "mHollowBatteryIconView");
+                if (regular instanceof View icon) icon.setVisibility(View.GONE);
+                if (hollow instanceof View icon) icon.setVisibility(View.GONE);
             }
-        });
+        };
+        // Current SystemUI updates both artwork variants when charging or style changes.
+        if (ModuleHelper.findAndHookMethodSilently(batteryClass, loader, "updateAll", hideIcons)) {
+            ModuleHelper.findAndHookMethod(batteryClass, loader, "updateChargeAndText", hideIcons);
+        } else {
+            ModuleHelper.findAndHookMethod(batteryClass, loader, "updateAll$1", hideIcons);
+        }
     }
 
     public static void HideIconsBattery2Hook(PackageReadyParam lpparam) {

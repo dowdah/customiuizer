@@ -158,7 +158,7 @@
 | prefs_system | 左侧间距 | system_statusbar_horizmargin_left | 16 | SystemUI | 开启 system_statusbar_horizmargin 后，切换本项并比较 左侧间距 | 静态登记，待实机 |
 | prefs_system | 右侧间距 | system_statusbar_horizmargin_right | 16 | SystemUI | 开启 system_statusbar_horizmargin 后，切换本项并比较 右侧间距 | 静态登记，待实机 |
 | prefs_system | 双行文本行间距倍数 | system_statusbar_line_spacing_multiplier | 65 | SystemUI | 切换本项，复现并比较 双行文本行间距倍数 | 静态登记，待实机 |
-| prefs_system | 截图时隐藏状态栏 | system_hidestatusbar_whenscreenshot | — | SystemUI + 小米截图 | 触发系统截图；确认截图无状态栏且随后恢复 | 原版两种截图通过；Nuwa 系统截图通过 |
+| prefs_system | 截图时隐藏状态栏 | system_hidestatusbar_whenscreenshot | — | SystemUI + 小米截图 | 触发系统截图；确认截图无状态栏且随后恢复 | 原版两种截图通过；Nuwa 系统截图开关对照通过 |
 | prefs_system | 录屏时隐藏状态栏 | system_hidestatusbar_whenscreenrecord | — | SystemUI + 小米录屏 | 录屏开始、结束各核对一次；公开菜单隐藏该项 | 静态登记，待实机 |
 | prefs_system | 通知图标限制 | system_maxsbicons | 0 | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 通知图标限制 | 静态登记，待实机 |
 | prefs_system | 背景色同步 | system_statusbarcolor | false | SystemUI | 切换本项，复现并比较 背景色同步 | 静态登记，待实机 |
@@ -210,7 +210,7 @@
 | prefs_system | 显示步数 | system_cc_show_stepcount | false | SystemUI + 小米健康 | 打开控制中心；对照步数提供方与显示值 | 已确认依赖数据来源，SystemUI 的访问结果待实测 |
 | prefs_system | 点击磁贴后自动收起 | system_cc_collapse_after_clicked | false | SystemUI | 切换本项，复现并比较 点击磁贴后自动收起 | 静态登记，待实机 |
 | prefs_system | 长按磁贴时以小窗打开 | system_cc_freeform_when_longclick | false | SystemUI | 切换本项，复现并比较 长按磁贴时以小窗打开 | 静态登记，待实机 |
-| prefs_system | 隐藏编辑按钮 | system_cc_hide_edit | false | SystemUI | 切换本项，复现并比较 隐藏编辑按钮 | 静态登记，待实机 |
+| prefs_system | 隐藏编辑按钮 | system_cc_hide_edit | false | SystemUI | 切换本项，复现并比较 隐藏编辑按钮 | 控制中心底部编辑按钮隐藏与恢复对照通过 |
 | prefs_system | 隐藏安全提示 | system_cc_hide_profile_monitoring | false | SystemUI | 切换本项，复现并比较 隐藏安全提示 | 静态登记，待实机 |
 | prefs_system | 列数 | system_ccgridcolumns | 4 | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 列数 | 静态登记，待实机 |
 | prefs_system | 显示亮度百分比 | system_showpct | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 显示亮度百分比 | 静态登记，待实机 |
@@ -377,7 +377,7 @@
 | prefs_system_detailednetspeed | 右侧间距 | system_netspeed_rightmargin | 0 | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 右侧间距 | 静态登记，待实机 |
 | prefs_system_detailednetspeed | 上下偏移量 | system_netspeed_verticaloffset | 8 | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 上下偏移量 | 静态登记，待实机 |
 | prefs_system_detailednetspeed | 水平对齐 | system_detailednetspeed_align | 1 | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 水平对齐 | 静态登记，待实机 |
-| prefs_system_hideicons | 电池图片 | system_statusbaricons_battery1 | false | SystemUI 电池视图 | 切换本项，复现并比较 电池图片 | 静态登记，待实机 |
+| prefs_system_hideicons | 电池图片 | system_statusbaricons_battery1 | false | SystemUI 电池视图 | 切换本项，复现并比较 电池图片 | Nuwa 0.1.1 实机确认电池图片可隐藏 |
 | prefs_system_hideicons | 电池百分比符号 | system_statusbaricons_battery4 | false | SystemUI 电池视图 | 切换本项，复现并比较 电池百分比符号 | 静态登记，待实机 |
 | prefs_system_hideicons | 隐藏电量文字但显示在控制中心 | system_statusbaricons_battery2 | false | SystemUI 电池视图 | 切换本项，复现并比较 隐藏电量文字但显示在控制中心 | 静态登记，待实机 |
 | prefs_system_hideicons | 充电指示器 | system_statusbaricons_battery3 | false | SystemUI 电池视图 | 切换本项，复现并比较 充电指示器 | 静态登记，待实机 |
@@ -385,19 +385,19 @@
 | prefs_system_hideicons | 时钟 | system_statusbaricons_clock | false | SystemUI | 切换本项，复现并比较 时钟 | 静态登记，待实机 |
 | prefs_system_hideicons | 闹钟 | system_statusbaricons_alarm | false | SystemUI | 切换本项，复现并比较 闹钟 | 静态登记，待实机 |
 | prefs_system_hideicons | 选择闹钟图标的可见性 | system_statusbaricons_alarmn | 0 | SystemUI | 开启 system_statusbaricons_alarm 后，切换本项并比较 选择闹钟图标的可见性 | 静态登记，待实机 |
-| prefs_system_hideicons | 蓝牙 | system_statusbaricons_bluetoothicn | false | SystemUI 蓝牙槽位 | 蓝牙图标可见时，开关前后读取槽位可见性 | 两版开启后蓝牙槽位为 HIDDEN |
+| prefs_system_hideicons | 蓝牙 | system_statusbaricons_bluetoothicn | false | SystemUI 蓝牙槽位 | 蓝牙图标可见时，开关前后读取槽位可见性 | 原版恢复通过；Nuwa 蓝牙槽位开关对照通过 |
 | prefs_system_hideicons | 蓝牙电量 | system_statusbaricons_btbattery | false | SystemUI | 切换本项，复现并比较 蓝牙电量 | 静态登记，待实机 |
 | prefs_system_hideicons | 蓝牙设备解锁 | system_statusbaricons_ble_unlock | false | SystemUI | 切换本项，复现并比较 蓝牙设备解锁 | 静态登记，待实机 |
-| prefs_system_hideicons | 移动网络信号 | system_statusbaricons_signal | false | SystemUI 移动信号 ViewModel | 双卡在线；分别核对 Wi-Fi 连上和断开 | 静态登记，待实机 |
-| prefs_system_hideicons | 仅连接至Wi-Fi时 | system_statusbaricons_signal_wificonnected | false | SystemUI | 开启 system_statusbaricons_signal 后，切换本项并比较 仅连接至Wi-Fi时 | 静态登记，待实机 |
+| prefs_system_hideicons | 移动网络信号 | system_statusbaricons_signal | false | SystemUI 移动信号 ViewModel | 双卡在线；分别核对 Wi-Fi 连上和断开 | 已识别 Android 16 的 Pair 状态，未知模型安全回退 |
+| prefs_system_hideicons | 仅连接至Wi-Fi时 | system_statusbaricons_signal_wificonnected | false | SystemUI | 开启 system_statusbaricons_signal 后，切换本项并比较 仅连接至Wi-Fi时 | Wi-Fi 已连接时图标仍可能显示，未通过 |
 | prefs_system_hideicons | 非上网卡 | system_statusbaricons_sim_nodata | false | SystemUI | 切换本项，复现并比较 非上网卡 | 静态登记，待实机 |
 | prefs_system_hideicons | 无SIM卡 | system_statusbaricons_nosims | false | SystemUI | 切换本项，复现并比较 无SIM卡 | 静态登记，待实机 |
-| prefs_system_hideicons | Wi-Fi | system_statusbaricons_wifi | false | SystemUI Wi-Fi ViewModel | Wi-Fi 已连接时，开关前后核对图标 | 静态登记，待实机 |
+| prefs_system_hideicons | Wi-Fi | system_statusbaricons_wifi | false | SystemUI Wi-Fi ViewModel | Wi-Fi 已连接时，开关前后核对图标 | 保持 Wi-Fi 连接，图标隐藏与恢复对照通过 |
 | prefs_system_hideicons | 辅助 WLAN | system_statusbaricons_dualwifi | false | SystemUI | 切换本项，复现并比较 辅助 WLAN | 静态登记，待实机 |
 | prefs_system_hideicons | VoWiFi | system_statusbaricons_vowifi | false | SystemUI | 切换本项，复现并比较 VoWiFi | 静态登记，待实机 |
 | prefs_system_hideicons | 漫游 | system_statusbaricons_roaming | false | SystemUI | 切换本项，复现并比较 漫游 | 静态登记，待实机 |
 | prefs_system_hideicons | 飞行模式 | system_statusbaricons_airplane | false | SystemUI | 切换本项，复现并比较 飞行模式 | 静态登记，待实机 |
-| prefs_system_hideicons | HD图标 | system_statusbaricons_volte | false | SystemUI 运营商策略 | 运营商启用 VoLTE 且图标可见时，比较开关前后 | 静态登记，待实机 |
+| prefs_system_hideicons | HD图标 | system_statusbaricons_volte | false | SystemUI 运营商策略 | 运营商启用 VoLTE 且图标可见时，比较开关前后 | 原开关对照使运营商策略 hideVolte 生效；独立图标外观待验 |
 | prefs_system_hideicons | VPN | system_statusbaricons_vpn | false | SystemUI | 切换本项，复现并比较 VPN | 静态登记，待实机 |
 | prefs_system_hideicons | NFC | system_statusbaricons_nfc | false | SystemUI | 切换本项，复现并比较 NFC | 静态登记，待实机 |
 | prefs_system_hideicons | GPS | system_statusbaricons_gps | false | SystemUI | 切换本项，复现并比较 GPS | 静态登记，待实机 |

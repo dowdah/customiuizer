@@ -3033,8 +3033,18 @@ public class SystemUI {
     public static void HideSignalIconsHook (PackageReadyParam lpparam) {
         Class<?> MiuiCellularIconVM = findClass("com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.MiuiCellularIconVM", lpparam.getClassLoader());
         ModuleHelper.hookAllConstructors(MiuiCellularIconVM, new MethodHook() {
+            private boolean reportedUnexpectedState;
             @Override
             protected void after(MethodHookParam param) throws Throwable {
+                Object isVisibleFlow = XposedHelpers.getObjectField(param.getThisObject(), "isVisible");
+                Object initialVisibility = XposedHelpers.callMethod(isVisibleFlow, "getValue");
+                if (!(initialVisibility instanceof Boolean isVisible)) {
+                    if (!reportedUnexpectedState) {
+                        reportedUnexpectedState = true;
+                        XposedHelpers.log("Mobile signal hiding unavailable for this SystemUI visibility model");
+                    }
+                    return;
+                }
                 if (MainModule.mPrefs.getBoolean("system_statusbaricons_signal") && !MainModule.mPrefs.getBoolean("system_statusbaricons_signal_wificonnected")) {
                     Object finalVisibleFlow = ModuleHelper.createReadonlyFlowWithInitValue(Boolean.FALSE, lpparam.getClassLoader());
                     XposedHelpers.setObjectField(param.getThisObject(), "isVisible", finalVisibleFlow);
@@ -3047,10 +3057,9 @@ public class SystemUI {
                 boolean hideWithWifi = MainModule.mPrefs.getBoolean("system_statusbaricons_signal") && MainModule.mPrefs.getBoolean("system_statusbaricons_signal_wificonnected");
                 if (!hideWithWifi && !hideNoDataSim) return;
                 int subId = XposedHelpers.getIntField(param.getArgs()[2], "subId");
-                Object isVisibleFlow = XposedHelpers.getObjectField(param.getThisObject(), "isVisible");
                 final boolean[] visibleStates = {true, false};
                 final int[] subIds = {-1};
-                visibleStates[0] = ((Boolean) XposedHelpers.callMethod(isVisibleFlow, "getValue")).booleanValue();
+                visibleStates[0] = isVisible;
                 Object operatorPolicy = ModuleHelper.getDepInstance(lpparam.getClassLoader(), "com.miui.interfaces.IOperatorCustomizedPolicy");
                 Object dataSubIdFlow = ModuleHelper.getObjectFieldByPath(operatorPolicy, "mobileIcons.activeMobileDataSubscriptionId");
                 Object subIdObject = XposedHelpers.callMethod(dataSubIdFlow, "getValue");
