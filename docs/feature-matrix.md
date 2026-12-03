@@ -1,6 +1,6 @@
 # Android 16 功能测试矩阵
 
-公开源码共登记 587 个设置入口，对应 562 个不同设置键，含子项和默认关闭项。
+公开源码共登记 588 个设置入口，对应 563 个不同设置键，含子项和默认关闭项。
 组件名含斜杠的行需要在实测时记录具体进程。现装测试版、维护版的观测结果见 [实机报告](nuwa-compatibility.md)。
 
 | 页面 | 项目 | 设置键 | 默认值 | 目标组件 | 触发及预期 | 状态 |
@@ -27,7 +27,7 @@
 | prefs_controls | 导航栏 | controls_cat_navbar | — | 系统框架 / SystemUI / 桌面（按功能） | 切换本项，复现并比较 导航栏 | 静态登记，待实机 |
 | prefs_controls | 隐藏手势提示线 | controls_nonavbar | false | 系统框架 / SystemUI / 桌面（按功能） | 切换本项，复现并比较 隐藏手势提示线 | 静态登记，待实机 |
 | prefs_controls | 修复输入法全面屏优化 | controls_nonavbar_fix_inputmethod | — | 系统框架 / SystemUI / 桌面（按功能） | 切换本项，复现并比较 修复输入法全面屏优化 | 静态登记，待实机 |
-| prefs_controls | 截图时隐藏导航栏或手势提示线 | controls_hidenavbar_whenscreenshot | false | SystemUI + 小米截图 | 手势导航启用时触发系统截图；确认提示线隐藏并恢复 | 静态登记，待实机 |
+| prefs_controls | 截图时隐藏导航栏或手势提示线 | controls_hidenavbar_whenscreenshot | false | SystemUI + 小米截图 | 手势导航启用时触发系统截图；确认提示线隐藏并恢复 | 已适配当前导航栏视图，系统截图中底部手势线隐藏 |
 | prefs_controls | 附加边距 | controls_navbarmargin | 0 | 系统框架 / SystemUI / 桌面（按功能） | 开启 controls_nonavbar 后，切换本项并比较 附加边距 | 静态登记，待实机 |
 | prefs_controls | 长按返回键动作 | controls_backlong | — | 系统框架 / SystemUI / 桌面（按功能） | 开启 controls_nonavbar 后，切换本项并比较 长按返回键动作 | 静态登记，待实机 |
 | prefs_controls | 长按Home键动作 | controls_homelong | — | 系统框架 / SystemUI / 桌面（按功能） | 开启 controls_nonavbar 后，切换本项并比较 长按Home键动作 | 静态登记，待实机 |
@@ -118,7 +118,7 @@
 | prefs_system | 禁用高音量警告 | system_nosafevolume | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 禁用高音量警告 | 静态登记，待实机 |
 | prefs_system | 禁用闪避 | system_noducking | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 禁用闪避 | 静态登记，待实机 |
 | prefs_system | 即时音量调整 | system_firstpress | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 即时音量调整 | 静态登记，待实机 |
-| prefs_system | 显示声音百分比 | system_cc_volume_showpct | false | SystemUI | 切换本项，复现并比较 显示声音百分比 | 静态登记，待实机 |
+| prefs_system | 显示声音百分比 | system_cc_volume_showpct | false | SystemUI | 切换本项，复现并比较 显示声音百分比 | 开关已同步，音量面板出现，百分比显示待确认 |
 | prefs_system | 扩展计时器 | system_volumetimer | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 扩展计时器 | 静态登记，待实机 |
 | prefs_system | 隐藏铃声模式按钮 | system_volume_hide_ringermode | — | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 隐藏铃声模式按钮 | 静态登记，待实机 |
 | prefs_system | 音乐可视化 | system_visualizer_cat | — | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 音乐可视化 | 静态登记，待实机 |
@@ -264,12 +264,12 @@
 | prefs_system | 加固快速设置 | system_secureqs_cat | — | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 加固快速设置 | 静态登记，待实机 |
 | prefs_system | 乱序PIN | system_scramblepin | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 乱序PIN | 静态登记，待实机 |
 | prefs_system | 开机免密 | system_nopassword | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 开机免密 | 静态登记，安全设置专项 |
-| prefs_system | 取消每72小时执行一次强认证的要求 | system_lockscreen_disable_strongauth_72h | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 取消每72小时执行一次强认证的要求 | 静态登记，待实机 |
+| prefs_system | 取消每72小时执行一次强认证的要求 | system_lockscreen_disable_strongauth_72h | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 取消每72小时执行一次强认证的要求 | 静态登记，安全设置专项 |
 | prefs_system | 禁用屏幕锁 | system_noscreenlock_cat | — | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 禁用屏幕锁 | 静态登记，待实机 |
 | prefs_system | 解锁证书 | system_credentials | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 解锁证书 | 静态登记，待实机 |
 | prefs_system | 其他 | system_cat_other | — | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 其他 | 静态登记，待实机 |
 | prefs_system | 允许所有应用强制开启深色模式 | system_force_darken_allapps | — | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 允许所有应用强制开启深色模式 | 静态登记，待实机 |
-| prefs_system | 查看已保存Wi-Fi密码 | system_wifipassword | true | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 查看已保存Wi-Fi密码 | 静态登记，待实机 |
+| prefs_system | 查看已保存Wi-Fi密码 | system_wifipassword | true | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 查看已保存Wi-Fi密码 | 静态登记，安全设置专项 |
 | prefs_system | 扩展电源菜单 | system_epm | false | SystemUI 电源菜单 | 打开电源菜单；核对选项文本，确认和取消分开验证 | 静态登记，待实机 |
 | prefs_system | 允许降级 | system_downgrade | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 允许降级 | 静态登记，安全设置专项 |
 | prefs_system | 禁用签名认证 | system_apksign | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 禁用签名认证 | 静态登记，待实机 |
@@ -336,12 +336,12 @@
 | prefs_system_cat | 应用锁 | system_cat_applock | — | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 应用锁 | 静态登记，待实机 |
 | prefs_system_cat | 锁屏 | system_cat_lockscreen | — | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 锁屏 | 静态登记，待实机 |
 | prefs_system_cat | 其他 | system_cat_other | — | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 其他 | 静态登记，待实机 |
-| prefs_system_charginginfo | 启用模块 | system_charginginfo | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 启用模块 | 静态登记，待实机 |
+| prefs_system_charginginfo | 启用模块 | system_charginginfo | false | SystemUI 锁屏充电提示 | 锁屏实际插线、拔线和重插；核对原生提示和单项读数 | 锁屏显示四项读数，实际拔线消失，重插后恢复 |
 | prefs_system_charginginfo | 显示方式 | system_charginginfo_view | 1 | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 显示方式 | 静态登记，待实机 |
-| prefs_system_charginginfo | 充电电流 | system_charginginfo_current | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 充电电流 | 静态登记，待实机 |
-| prefs_system_charginginfo | 电池电压 | system_charginginfo_voltage | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 电池电压 | 静态登记，待实机 |
-| prefs_system_charginginfo | 功率 | system_charginginfo_wattage | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 功率 | 静态登记，待实机 |
-| prefs_system_charginginfo | 电池温度 | system_charginginfo_temp | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 电池温度 | 静态登记，待实机 |
+| prefs_system_charginginfo | 充电电流 | system_charginginfo_current | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 充电电流 | 锁屏实机已显示安培读数 |
+| prefs_system_charginginfo | 电池电压 | system_charginginfo_voltage | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 电池电压 | 锁屏实机已显示电池侧电压 |
+| prefs_system_charginginfo | 功率 | system_charginginfo_wattage | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 功率 | 锁屏实机已显示电池侧功率 |
+| prefs_system_charginginfo | 电池温度 | system_charginginfo_temp | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 电池温度 | 锁屏实机已显示电池温度 |
 | prefs_system_controlcenter_clock | 时钟强制使用系统字体 | system_qs_force_systemfonts | false | SystemUI | 切换本项，复现并比较 时钟强制使用系统字体 | 静态登记，待实机 |
 | prefs_system_controlcenter_clock | 下拉时关闭时钟动画 | system_qs_disable_fakeclock_anim | — | SystemUI | 切换本项，复现并比较 下拉时关闭时钟动画 | 静态登记，待实机 |
 | prefs_system_controlcenter_clock | 居中显示 | system_cc_clock_centeralign | false | SystemUI | 切换本项，复现并比较 居中显示 | 静态登记，待实机 |
@@ -363,6 +363,7 @@
 | prefs_system_controlcenter_themestyle | 音量和亮度滑块 | system_cc_slider_color_enable | — | SystemUI | 切换本项，复现并比较 音量和亮度滑块 | 静态登记，待实机 |
 | prefs_system_controlcenter_themestyle | 进度条颜色 | system_cc_slider_progress_color | — | SystemUI | 开启 system_cc_slider_color_enable 后，切换本项并比较 进度条颜色 | 静态登记，待实机 |
 | prefs_system_controlcenter_themestyle | 图标颜色 | system_cc_slider_icon_color | — | SystemUI | 开启 system_cc_slider_color_enable 后，切换本项并比较 图标颜色 | 静态登记，待实机 |
+| prefs_system_detailednetspeed | 米客网速指示器 | system_netspeed_independent | false | SystemUI 右侧状态栏 | 关闭原生网速，分别在 Wi-Fi 与移动数据下确认右侧读数更新 | 系统原生网速关闭，Wi-Fi 与移动数据右侧读数均更新 |
 | prefs_system_detailednetspeed | 网速更新间隔 | system_netspeedinterval | 4 | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 网速更新间隔 | 静态登记，待实机 |
 | prefs_system_detailednetspeed | 样式 | system_detailednetspeed_style | 1 | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 样式 | 静态登记，待实机 |
 | prefs_system_detailednetspeed | 指示器图标 | system_detailednetspeed_icon | 2 | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 指示器图标 | 静态登记，待实机 |
@@ -388,8 +389,8 @@
 | prefs_system_hideicons | 蓝牙 | system_statusbaricons_bluetoothicn | false | SystemUI 蓝牙槽位 | 蓝牙图标可见时，开关前后读取槽位可见性 | 原版恢复通过；Nuwa 蓝牙槽位开关对照通过 |
 | prefs_system_hideicons | 蓝牙电量 | system_statusbaricons_btbattery | false | SystemUI | 切换本项，复现并比较 蓝牙电量 | 静态登记，待实机 |
 | prefs_system_hideicons | 蓝牙设备解锁 | system_statusbaricons_ble_unlock | false | SystemUI | 切换本项，复现并比较 蓝牙设备解锁 | 静态登记，待实机 |
-| prefs_system_hideicons | 移动网络信号 | system_statusbaricons_signal | false | SystemUI 移动信号 ViewModel | 双卡在线；分别核对 Wi-Fi 连上和断开 | 已识别 Android 16 的 Pair 状态，未知模型安全回退 |
-| prefs_system_hideicons | 仅连接至Wi-Fi时 | system_statusbaricons_signal_wificonnected | false | SystemUI | 开启 system_statusbaricons_signal 后，切换本项并比较 仅连接至Wi-Fi时 | Wi-Fi 已连接时图标仍可能显示，未通过 |
+| prefs_system_hideicons | 移动网络信号 | system_statusbaricons_signal | false | SystemUI 移动信号视图 | 双卡在线；分别核对 Wi-Fi 连上和断开 | Wi-Fi 条件下双卡视图开关对照通过；始终隐藏模式待验 |
+| prefs_system_hideicons | 仅连接至Wi-Fi时 | system_statusbaricons_signal_wificonnected | false | SystemUI | 双卡在线并开启信号隐藏；同进程核对 Wi-Fi 连接、断开、重连 | 开启时连接隐藏、断开恢复、重连隐藏；关闭后三态均可见 |
 | prefs_system_hideicons | 非上网卡 | system_statusbaricons_sim_nodata | false | SystemUI | 切换本项，复现并比较 非上网卡 | 静态登记，待实机 |
 | prefs_system_hideicons | 无SIM卡 | system_statusbaricons_nosims | false | SystemUI | 切换本项，复现并比较 无SIM卡 | 静态登记，待实机 |
 | prefs_system_hideicons | Wi-Fi | system_statusbaricons_wifi | false | SystemUI Wi-Fi ViewModel | Wi-Fi 已连接时，开关前后核对图标 | 保持 Wi-Fi 连接，图标隐藏与恢复对照通过 |
@@ -442,7 +443,7 @@
 | prefs_system_statusbar_batterystyle | 右侧间距 | system_statusbar_batterystyle_rightmargin | 0 | SystemUI | 切换本项，复现并比较 右侧间距 | 静态登记，待实机 |
 | prefs_system_statusbar_batterystyle | 上下偏移量 | system_statusbar_batterystyle_verticaloffset | 8 | SystemUI | 切换本项，复现并比较 上下偏移量 | 静态登记，待实机 |
 | prefs_system_statusbar_batterystyle | 百分比符号上下偏移量 | system_statusbar_batterystyle_mark_verticaloffset | 17 | SystemUI | 切换本项，复现并比较 百分比符号上下偏移量 | 静态登记，待实机 |
-| prefs_system_statusbar_batterytempandcurrent | 启用模块 | system_statusbar_batterytempandcurrent | false | SystemUI | 切换本项，复现并比较 启用模块 | 静态登记，待实机 |
+| prefs_system_statusbar_batterytempandcurrent | 启用模块 | system_statusbar_batterytempandcurrent | false | SystemUI 状态栏 | 对照同时段的电池电流、电压和显示的功率 | 实机右侧电流与功率模式显示 |
 | prefs_system_statusbar_batterytempandcurrent | 显示内容 | system_statusbar_batterytempandcurrent_content | 1 | SystemUI | 切换本项，复现并比较 显示内容 | 静态登记，待实机 |
 | prefs_system_statusbar_batterytempandcurrent | 隐藏单位 | system_statusbar_batterytempandcurrent_hideunit | 0 | SystemUI | 切换本项，复现并比较 隐藏单位 | 静态登记，待实机 |
 | prefs_system_statusbar_batterytempandcurrent | 右侧显示 | system_statusbar_batterytempandcurrent_atright | false | SystemUI | 切换本项，复现并比较 右侧显示 | 静态登记，待实机 |
@@ -478,7 +479,7 @@
 | prefs_system_statusbar_clock | 左侧间距 | system_statusbar_clock_leftmargin | 0 | SystemUI | 切换本项，复现并比较 左侧间距 | 静态登记，待实机 |
 | prefs_system_statusbar_clock | 右侧间距 | system_statusbar_clock_rightmargin | 0 | SystemUI | 切换本项，复现并比较 右侧间距 | 静态登记，待实机 |
 | prefs_system_statusbar_clock | 上下偏移量 | system_statusbar_clock_verticaloffset | 8 | SystemUI | 切换本项，复现并比较 上下偏移量 | 静态登记，待实机 |
-| prefs_system_statusbar_clock | 显示秒 | system_statusbar_clock_show_seconds | false | SystemUI | 切换本项，复现并比较 显示秒 | 静态登记，待实机 |
+| prefs_system_statusbar_clock | 显示秒 | system_statusbar_clock_show_seconds | false | SystemUI | 切换本项，复现并比较 显示秒 | 实机状态栏秒数正常刷新 |
 | prefs_system_statusbar_clock | 固定宽度以防相邻元素左右抖动 | system_statusbar_clock_fixedcontent_width | 10 | SystemUI | 切换本项，复现并比较 固定宽度以防相邻元素左右抖动 | 静态登记，待实机 |
 | prefs_system_statusbar_clock | 24小时制 | system_statusbar_clock_24hour_format | false | SystemUI | 切换本项，复现并比较 24小时制 | 静态登记，待实机 |
 | prefs_system_statusbar_clock | 显示时段 | system_statusbar_clock_show_ampm | false | SystemUI | 切换本项，复现并比较 显示时段 | 静态登记，待实机 |
@@ -511,13 +512,13 @@
 | prefs_system_statusbar_righticons | NFC | system_statusbar_nfc_atright | false | SystemUI | 切换本项，复现并比较 NFC | 静态登记，待实机 |
 | prefs_system_statusbar_righticons | 耳机 | system_statusbar_headset_atright | false | SystemUI | 切换本项，复现并比较 耳机 | 静态登记，待实机 |
 | prefs_system_statusbar_righticons | 锁屏下也移至左侧 | system_statusbar_icons_atleft_onkeyguard | — | SystemUI | 切换本项，复现并比较 锁屏下也移至左侧 | 静态登记，待实机 |
-| prefs_system_statusbar_righticons | 网速 | system_statusbar_netspeed_atleft | false | SystemUI | 切换本项，复现并比较 网速 | 静态登记，待实机 |
+| prefs_system_statusbar_righticons | 网速 | system_statusbar_netspeed_atleft | false | SystemUI | 切换本项，复现并比较 网速 | 原生网速位置选项，米客独立指示器固定在右侧 |
 | prefs_system_statusbar_righticons | 闹钟 | system_statusbar_alarm_atleft | false | SystemUI | 切换本项，复现并比较 闹钟 | 静态登记，待实机 |
 | prefs_system_statusbar_righticons | 声音情景 | system_statusbar_sound_atleft | false | SystemUI | 切换本项，复现并比较 声音情景 | 静态登记，待实机 |
 | prefs_system_statusbar_righticons | 勿扰模式 | system_statusbar_dnd_atleft | false | SystemUI | 切换本项，复现并比较 勿扰模式 | 静态登记，待实机 |
 | prefs_system_statusbar_righticons | GPS | system_statusbar_gps_atleft | false | SystemUI | 切换本项，复现并比较 GPS | 静态登记，待实机 |
 | prefs_system_statusbar_righticons | 网速 | system_statusbar_netspeed_atsecondrow | false | SystemUI | 切换本项，复现并比较 网速 | 静态登记，待实机 |
-| prefs_system_statusbar_showdevicetemperature | 启用模块 | system_statusbar_showdevicetemperature | false | SystemUI | 切换本项，复现并比较 启用模块 | 静态登记，待实机 |
+| prefs_system_statusbar_showdevicetemperature | 启用模块 | system_statusbar_showdevicetemperature | false | SystemUI 状态栏 | 对照电池和 CPU 读数；关闭原生网速后复测 | 右侧双温度模式显示，关闭系统网速后仍显示，单温度模式待验 |
 | prefs_system_statusbar_showdevicetemperature | 显示内容 | system_statusbar_showdevicetemperature_content | 1 | SystemUI | 切换本项，复现并比较 显示内容 | 静态登记，待实机 |
 | prefs_system_statusbar_showdevicetemperature | 隐藏单位 | system_statusbar_showdevicetemperature_hideunit | false | SystemUI | 切换本项，复现并比较 隐藏单位 | 静态登记，待实机 |
 | prefs_system_statusbar_showdevicetemperature | 右侧显示 | system_statusbar_showdevicetemperature_atright | false | SystemUI | 切换本项，复现并比较 右侧显示 | 静态登记，待实机 |
@@ -558,12 +559,12 @@
 | prefs_various | 允许不受信任的触摸操作 | various_allow_untrusted_touch | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 允许不受信任的触摸操作 | 静态登记，安全设置专项 |
 | prefs_various | 将电池优化设置持久化 | various_persist_batteryoptimization | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 将电池优化设置持久化 | 静态登记，待实机 |
 | prefs_various | 扫描时禁止应用远程检测 | various_disable_defraud_apps_detect | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 扫描时禁止应用远程检测 | 静态登记，安全设置专项 |
-| prefs_various | 允许其更新系统应用 | various_miuiinstaller | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 允许其更新系统应用 | 静态登记，待实机 |
+| prefs_various | 允许其更新系统应用 | various_miuiinstaller | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 允许其更新系统应用 | 静态登记，安全设置专项 |
 | prefs_various | 显示安装包信息 | various_installappinfo | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 显示安装包信息 | 静态登记，待实机 |
 | prefs_various | 净化安装过程 | various_installer_purify | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 净化安装过程 | 静态登记，待实机 |
-| prefs_various | 跳过开启特殊权限的倒计时 | various_skip_interceptperm | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 跳过开启特殊权限的倒计时 | 静态登记，待实机 |
+| prefs_various | 跳过开启特殊权限的倒计时 | various_skip_interceptperm | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 跳过开启特殊权限的倒计时 | 静态登记，安全设置专项 |
 | prefs_various | 默认打开 | various_replace_defaultopen_with_openbydefault | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 默认打开 | 静态登记，待实机 |
-| prefs_various | 跳过安全体检 | various_skip_securityscan | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 跳过安全体检 | 静态登记，待实机 |
+| prefs_various | 跳过安全体检 | various_skip_securityscan | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 跳过安全体检 | 静态登记，安全设置专项 |
 | prefs_various | 电池页面显示温度值 | various_show_battery_temperature | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 电池页面显示温度值 | 静态登记，待实机 |
 | prefs_various | 禁用侧边栏应用推荐黑名单 | various_disable_freeform_suggest_blacklist | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 禁用侧边栏应用推荐黑名单 | 静态登记，待实机 |
 | prefs_various | 侧边栏不显示推荐应用 | various_disable_dock_suggest | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 侧边栏不显示推荐应用 | 静态登记，待实机 |

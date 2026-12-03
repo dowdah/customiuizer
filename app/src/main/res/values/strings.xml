@@ -1030,4 +1030,6 @@
     <string name="pref_sync_retry">Sync failed. Tap to retry now.</string>
     <string name="pref_sync_complete">Settings synced. Reload the affected process to apply.</string>
     <string name="pref_import_summary">%1$d setting(s) will change. %2$d unsupported setting(s) will be skipped.</string>
+    <string name="system_netspeed_independent_title">Independent network speed</string>
+    <string name="system_netspeed_independent_summary">Show network speed on the right, independently of the system indicator.</string>
 </resources>

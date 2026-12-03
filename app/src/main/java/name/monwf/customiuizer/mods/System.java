@@ -89,7 +89,6 @@ import org.luckypray.dexkit.result.MethodData;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -107,7 +106,6 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Properties;
 import java.util.Set;
 import java.util.TimeZone;
 import java.util.Timer;
@@ -975,8 +973,10 @@ public class System {
             ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.phone.MiuiPhoneStatusBarView", lpparam.getClassLoader(), "onAttachedToWindow", new MethodHook() {
                 @Override
                 protected void after(final MethodHookParam param) throws Throwable {
-                    TextView clock = (TextView) XposedHelpers.getObjectField(param.getThisObject(), "mClock");
-                    initClockStyle(clock, "clock");
+                    if (param.getThisObject() instanceof View bar
+                            && SystemUI.findStatusBarView(bar, "clock") instanceof TextView clock) {
+                        initClockStyle(clock, "clock");
+                    }
                 }
             });
             boolean customTextColor = MainModule.mPrefs.getBoolean("system_statusbar_clock_chip_customtextcolor");
@@ -3040,69 +3040,81 @@ public class System {
     }
 
     public static void ChargingInfoHook(PackageReadyParam lpparam) {
-        ModuleHelper.findAndHookMethod("com.miui.charge.ChargeUtils", lpparam.getClassLoader(), "getChargingHintText", int.class, boolean.class, Context.class, new MethodHook() {
+        ClassLoader loader = lpparam.getClassLoader();
+        boolean keyguardIndicationHooked = ModuleHelper.hookAllMethodsSilently(
+                "com.android.systemui.keyguard.KeyguardIndicationRotateTextViewController",
+                loader, "updateIndication", new MethodHook() {
             @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                int charge = (int)param.getArgs()[0];
-                String hint = (String)param.getResult();
-
-                if (charge <= 100) {
-                    boolean showCurr = MainModule.mPrefs.getBoolean("system_charginginfo_current");
-                    boolean showVolt = MainModule.mPrefs.getBoolean("system_charginginfo_voltage");
-                    boolean showWatt = MainModule.mPrefs.getBoolean("system_charginginfo_wattage");
-                    boolean showTemp = MainModule.mPrefs.getBoolean("system_charginginfo_temp");
-
-                    ArrayList<String> values = new ArrayList<>();
-                    Properties props = null;
-                    FileInputStream fis = null;
-                    try {
-                        fis = new FileInputStream("/sys/class/power_supply/battery/uevent");
-                        props = new Properties();
-                        props.load(fis);
+            protected void before(MethodHookParam param) {
+                if (param.getArgsCount() != 3 || !Integer.valueOf(3).equals(param.getArgs()[0])) return;
+                Object indication = param.getArgs()[1];
+                if (indication == null) return;
+                Object listener = ModuleHelper.getObjectFieldSilently(indication, "mOnClickListener");
+                if (!(listener instanceof View.OnClickListener)) return;
+                Object message = ModuleHelper.getObjectFieldSilently(indication, "mMessage");
+                if (!(message instanceof CharSequence hint)) return;
+                Object view = ModuleHelper.getObjectFieldSilently(param.getThisObject(), "mView");
+                if (!(view instanceof TextView indicator)) return;
+                CharSequence formatted = formatChargingHint(indicator.getContext(), hint);
+                if (!TextUtils.equals(hint, formatted)) {
+                    if (MainModule.mPrefs.getStringAsInt("system_charginginfo_view", 1) == 1) {
+                        indicator.setSingleLine(false);
                     }
-                    catch (Throwable ign) {}
-                    finally {
-                        try {
-                            fis.close();
-                        }
-                        catch (Throwable ign) {}
-                    }
-                    if (props != null) {
-                        float currVal = Math.abs(Integer.parseInt(props.getProperty("POWER_SUPPLY_CURRENT_NOW")) / 1000f / 1000f);
-                        if (showCurr) values.add(String.format(Locale.getDefault(), "%.2f", currVal) + " A");
-                        float voltVal = Integer.parseInt(props.getProperty("POWER_SUPPLY_VOLTAGE_NOW")) / 1000f / 1000f;
-                        if (showVolt)
-                            values.add(String.format(Locale.getDefault(), "%.1f", voltVal) + " V");
-                        if (showWatt)
-                            values.add(String.format(Locale.getDefault(), "%.1f", voltVal * currVal) + " W");
-                        if (showTemp) {
-                            int tempVal = Integer.parseInt(props.getProperty("POWER_SUPPLY_TEMP"));
-                            values.add(Math.round(tempVal / 10f) + " ℃");
-                        }
-                    }
-                    if (values.size() == 0) return;
-                    String info = TextUtils.join(" · ", values);
-
-                    int opt = MainModule.mPrefs.getStringAsInt("system_charginginfo_view", 1);
-                    if (opt == 1)
-                        param.setResult(hint + "\n" + info);
-                    else if (opt == 2)
-                        param.setResult(hint + " · " + info);
-                    else if (opt == 3)
-                        param.setResult(info + " · " + hint);
+                    XposedHelpers.setObjectField(indication, "mMessage", formatted);
                 }
             }
         });
-
-        ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.KeyguardIndicationController", lpparam.getClassLoader(), "setIndicationArea", ViewGroup.class, new MethodHook() {
+        if (keyguardIndicationHooked) return;
+        ModuleHelper.findAndHookMethod("com.miui.charge.ChargeUtils", loader, "getChargingHintText",
+                int.class, boolean.class, Context.class, new MethodHook() {
             @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                int opt = MainModule.mPrefs.getStringAsInt("system_charginginfo_view", 1);
-                if (opt != 1) return;
-                TextView indicator = (TextView)XposedHelpers.getObjectField(param.getThisObject(), "mLockScreenIndicationView");
-                if (indicator != null) indicator.setSingleLine(false);
+            protected void after(MethodHookParam param) {
+                if (param.getResult() instanceof String hint && param.getArgs()[2] instanceof Context context) {
+                    param.setResult(formatChargingHint(context, hint).toString());
+                }
             }
         });
+        ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.KeyguardIndicationController",
+                loader, "setIndicationArea", ViewGroup.class, new MethodHook() {
+            @Override
+            protected void after(MethodHookParam param) {
+                if (MainModule.mPrefs.getStringAsInt("system_charginginfo_view", 1) != 1) return;
+                Object view = ModuleHelper.getObjectFieldSilently(param.getThisObject(), "mLockScreenIndicationView");
+                if (view instanceof TextView indicator) indicator.setSingleLine(false);
+            }
+        });
+    }
+
+    private static CharSequence formatChargingHint(Context context, CharSequence hint) {
+        if (TextUtils.isEmpty(hint)) return hint;
+        BatteryTelemetry battery = BatteryTelemetry.read(context);
+        if (!battery.plugged()) return hint;
+        Integer current = battery.currentMicroamps();
+        Integer voltage = battery.voltageMicrovolts();
+        Integer temperature = battery.temperatureTenths();
+        ArrayList<String> values = new ArrayList<>();
+        Locale locale = Locale.getDefault();
+        if (current != null && MainModule.mPrefs.getBoolean("system_charginginfo_current")) {
+            values.add(String.format(locale, "%.2f\u202fA", Math.abs(current / 1_000_000d)));
+        }
+        if (voltage != null && MainModule.mPrefs.getBoolean("system_charginginfo_voltage")) {
+            values.add(String.format(locale, "%.1f\u202fV", voltage / 1_000_000d));
+        }
+        if (current != null && voltage != null && MainModule.mPrefs.getBoolean("system_charginginfo_wattage")) {
+            double watts = Math.abs(current / 1_000_000d) * (voltage / 1_000_000d);
+            values.add(String.format(locale, "%.1f\u202fW", watts));
+        }
+        if (temperature != null && MainModule.mPrefs.getBoolean("system_charginginfo_temp")) {
+            values.add(Math.round(temperature / 10f) + "℃");
+        }
+        if (values.isEmpty()) return hint;
+        String details = TextUtils.join(" · ", values);
+        return switch (MainModule.mPrefs.getStringAsInt("system_charginginfo_view", 1)) {
+            case 1 -> TextUtils.concat(hint, "\n", details);
+            case 2 -> TextUtils.concat(hint, " · ", details);
+            case 3 -> TextUtils.concat(details, " · ", hint);
+            default -> hint;
+        };
     }
 
     public static void NoSOSHook(PackageReadyParam lpparam) {

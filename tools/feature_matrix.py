@@ -24,7 +24,11 @@ TARGETS = {
     "system_statusbar_mobiletype_single": "SystemUI 移动信号",
     "system_statusbaricons_bluetoothicn": "SystemUI 蓝牙槽位",
     "system_statusbaricons_wifi": "SystemUI Wi-Fi ViewModel",
-    "system_statusbaricons_signal": "SystemUI 移动信号 ViewModel",
+    "system_statusbaricons_signal": "SystemUI 移动信号视图",
+    "system_charginginfo": "SystemUI 锁屏充电提示",
+    "system_statusbar_showdevicetemperature": "SystemUI 状态栏",
+    "system_statusbar_batterytempandcurrent": "SystemUI 状态栏",
+    "system_netspeed_independent": "SystemUI 右侧状态栏",
     "system_statusbaricons_volte": "SystemUI 运营商策略",
 }
 SOURCE_HOOKS = {
@@ -36,6 +40,11 @@ SOURCE_HOOKS = {
     "system_statusbaricons_bluetoothicn": "蓝牙图标可见时，开关前后读取槽位可见性",
     "system_statusbaricons_wifi": "Wi-Fi 已连接时，开关前后核对图标",
     "system_statusbaricons_signal": "双卡在线；分别核对 Wi-Fi 连上和断开",
+    "system_statusbaricons_signal_wificonnected": "双卡在线并开启信号隐藏；同进程核对 Wi-Fi 连接、断开、重连",
+    "system_charginginfo": "锁屏实际插线、拔线和重插；核对原生提示和单项读数",
+    "system_statusbar_showdevicetemperature": "对照电池和 CPU 读数；关闭原生网速后复测",
+    "system_statusbar_batterytempandcurrent": "对照同时段的电池电流、电压和显示的功率",
+    "system_netspeed_independent": "关闭原生网速，分别在 Wi-Fi 与移动数据下确认右侧读数更新",
     "system_statusbar_dualsimin2rows": "双卡在线；核对两路信号样式及数据卡切换",
     "system_statusbar_mobiletype_single": "移动数据在线；核对网标位置及重复图标",
     "system_statusbaricons_volte": "运营商启用 VoLTE 且图标可见时，比较开关前后",
@@ -43,16 +52,31 @@ SOURCE_HOOKS = {
 OBSERVED = {
     "system_statusbaricons_battery1": "Nuwa 0.1.1 实机确认电池图片可隐藏",
     "system_statusbaricons_volte": "原开关对照使运营商策略 hideVolte 生效；独立图标外观待验",
-    "system_statusbaricons_signal": "已识别 Android 16 的 Pair 状态，未知模型安全回退",
-    "system_statusbaricons_signal_wificonnected": "Wi-Fi 已连接时图标仍可能显示，未通过",
+    "system_statusbaricons_signal": "Wi-Fi 条件下双卡视图开关对照通过；始终隐藏模式待验",
+    "system_statusbaricons_signal_wificonnected": "开启时连接隐藏、断开恢复、重连隐藏；关闭后三态均可见",
+    "system_charginginfo": "锁屏显示四项读数，实际拔线消失，重插后恢复",
+    "system_charginginfo_current": "锁屏实机已显示安培读数",
+    "system_charginginfo_voltage": "锁屏实机已显示电池侧电压",
+    "system_charginginfo_wattage": "锁屏实机已显示电池侧功率",
+    "system_charginginfo_temp": "锁屏实机已显示电池温度",
+    "system_statusbar_showdevicetemperature": "右侧双温度模式显示，关闭系统网速后仍显示，单温度模式待验",
+    "system_statusbar_batterytempandcurrent": "实机右侧电流与功率模式显示",
+    "system_statusbar_netspeed_atleft": "原生网速位置选项，米客独立指示器固定在右侧",
+    "system_netspeed_independent": "系统原生网速关闭，Wi-Fi 与移动数据右侧读数均更新",
+    "system_statusbar_clock_show_seconds": "实机状态栏秒数正常刷新",
+    "system_cc_volume_showpct": "开关已同步，音量面板出现，百分比显示待确认",
     "system_statusbaricons_wifi": "保持 Wi-Fi 连接，图标隐藏与恢复对照通过",
     "system_cc_hide_edit": "控制中心底部编辑按钮隐藏与恢复对照通过",
     "system_hidestatusbar_whenscreenshot": "原版两种截图通过；Nuwa 系统截图开关对照通过",
+    "controls_hidenavbar_whenscreenshot": "已适配当前导航栏视图，系统截图中底部手势线隐藏",
     "system_statusbaricons_bluetoothicn": "原版恢复通过；Nuwa 蓝牙槽位开关对照通过",
     "system_statusbar_mobiletype_single": "公开源码已处理旧容器缺失，布局待实机",
     "system_cc_show_stepcount": "已确认依赖数据来源，SystemUI 的访问结果待实测",
 }
-RESTRICTED = ("disableintegrity", "downgrade", "removesecure", "nopassword", "untrusted", "disable_defraud")
+RESTRICTED = (
+    "disableintegrity", "downgrade", "removesecure", "nopassword", "untrusted", "disable_defraud",
+    "disable_strongauth", "skip_interceptperm", "skip_securityscan", "wifipassword", "miuiinstaller",
+)
 
 
 def translations():

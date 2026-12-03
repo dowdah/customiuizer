@@ -997,4 +997,6 @@
     <string name="pref_sync_retry">同步失败，点击立即重试</string>
     <string name="pref_sync_complete">设置已同步，重载受影响的进程后生效</string>
     <string name="pref_import_summary">将修改 %1$d 项设置并跳过 %2$d 项不支持的设置。</string>
+    <string name="system_netspeed_independent_title">米客网速指示器</string>
+    <string name="system_netspeed_independent_summary">在状态栏右侧显示独立网速，可关闭系统自带网速。</string>
 </resources>

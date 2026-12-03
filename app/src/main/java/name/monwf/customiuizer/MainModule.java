@@ -306,33 +306,29 @@ public class MainModule extends XposedModule {
             ) SystemUI.MobileNetworkTypeHook(lpparam);
 
             boolean dualRows = mPrefs.getBoolean("system_statusbar_dualrows");
-            boolean netspeedAtRow2 = dualRows && mPrefs.getBoolean("system_statusbar_netspeed_atsecondrow");
+            boolean standaloneNetSpeed = mPrefs.getBoolean("system_netspeed_independent");
+            boolean netspeedAtRow2 = dualRows && !standaloneNetSpeed
+                    && mPrefs.getBoolean("system_statusbar_netspeed_atsecondrow");
             boolean showBatteryDetail = mPrefs.getBoolean("system_statusbar_batterytempandcurrent");
             boolean showDeviceTemp = mPrefs.getBoolean("system_statusbar_showdevicetemperature");
-            boolean batteryAtRight = showBatteryDetail && !dualRows && mPrefs.getBoolean("system_statusbar_batterytempandcurrent_atright");
-            boolean tempAtRight = showDeviceTemp && !dualRows && mPrefs.getBoolean("system_statusbar_showdevicetemperature_atright");
-            boolean batteryAtLeft = showBatteryDetail && !mPrefs.getBoolean("system_statusbar_batterytempandcurrent_atright");
-            boolean tempAtLeft = showDeviceTemp && !mPrefs.getBoolean("system_statusbar_showdevicetemperature_atright");
 
             boolean alwaysShowAtRight = mPrefs.getBoolean("system_statusbar_alarm_atright")
                 || mPrefs.getBoolean("system_statusbar_nfc_atright")
                 || mPrefs.getBoolean("system_statusbar_btbattery_atright")
-                || mPrefs.getBoolean("system_statusbar_headset_atright")
-                || batteryAtRight || tempAtRight;
+                || mPrefs.getBoolean("system_statusbar_headset_atright");
             boolean moveLeft = mPrefs.getBoolean("system_statusbar_alarm_atleft")
                 || mPrefs.getBoolean("system_statusbar_sound_atleft")
-                || mPrefs.getBoolean("system_statusbar_netspeed_atleft")
+                || (!standaloneNetSpeed && mPrefs.getBoolean("system_statusbar_netspeed_atleft"))
                 || mPrefs.getBoolean("system_statusbar_dnd_atleft")
                 || mPrefs.getBoolean("system_statusbar_gps_atleft")
-                || mPrefs.getBoolean("system_statusbaricons_wifi_mobile_atleft")
-                || batteryAtLeft || tempAtLeft;
+                || mPrefs.getBoolean("system_statusbaricons_wifi_mobile_atleft");
             if (alwaysShowAtRight || moveLeft
                 || netspeedAtRow2
                 || mPrefs.getBoolean("system_statusbaricons_swap_wifi_mobile")
             ) {
                 SystemUI.StatusBarIconsPositionAdjustHook(lpparam, moveLeft);
             }
-            if (showBatteryDetail || showDeviceTemp) {
+            if (showBatteryDetail || showDeviceTemp || standaloneNetSpeed) {
                 SystemUI.MonitorDeviceInfoHook(lpparam, mPrefs);
             }
             if (mPrefs.getStringAsInt("system_statusbar_clock_position", 1) > 1 && !dualRows) {
@@ -350,8 +346,8 @@ public class MainModule extends XposedModule {
             if (mPrefs.getBoolean("system_allownotiffloat")) System.AllowAllFloatHook(lpparam);
             if (mPrefs.getBoolean("system_lsalarm")) System.LockScreenAlarmHook(lpparam);
             if (mPrefs.getBoolean("system_statusbarcontrols")) SystemUI.StatusBarGesturesHook(lpparam);
-            if (mPrefs.getInt("system_netspeedinterval", 4) != 4) SystemUI.NetSpeedIntervalHook(lpparam);
-            if (mPrefs.getStringAsInt("system_detailednetspeed_style", 1) > 1) SystemUI.DetailedNetSpeedHook(lpparam);
+            if (!standaloneNetSpeed && mPrefs.getInt("system_netspeedinterval", 4) != 4) SystemUI.NetSpeedIntervalHook(lpparam);
+            if (!standaloneNetSpeed && mPrefs.getStringAsInt("system_detailednetspeed_style", 1) > 1) SystemUI.DetailedNetSpeedHook(lpparam);
             if (mPrefs.getStringAsInt("system_detailednetspeed_style", 1) > 1
                 || mPrefs.getBoolean("system_netspeed_boldfont")
                 || mPrefs.getBoolean("system_netspeed_use_clock_style")

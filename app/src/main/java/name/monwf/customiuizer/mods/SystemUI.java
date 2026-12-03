@@ -33,6 +33,7 @@ import android.graphics.Insets;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Point;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
@@ -45,11 +46,13 @@ import android.net.NetworkCapabilities;
 import android.net.TrafficStats;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.Message;
 import android.os.Parcel;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.os.UserHandle;
 import android.provider.Settings;
 import android.telephony.SubscriptionInfo;
@@ -61,6 +64,7 @@ import android.util.Pair;
 import android.util.SparseIntArray;
 import android.util.TypedValue;
 import android.view.Display;
+import android.view.DisplayCutout;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
@@ -68,8 +72,10 @@ import android.view.SurfaceControl;
 import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.WindowInsets;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -80,8 +86,7 @@ import android.widget.TextView;
 
 import androidx.core.content.res.ResourcesCompat;
 
-import java.io.FileInputStream;
-import java.io.RandomAccessFile;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.NetworkInterface;
@@ -95,7 +100,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Properties;
 import java.util.Collections;
 import java.util.WeakHashMap;
 import java.util.Set;
@@ -123,10 +127,7 @@ import name.monwf.customiuizer.utils.PrefMap;
 public class SystemUI {
     private final static String StatusBarCls = "com.android.systemui.statusbar.phone.CentralSurfacesImpl";
 
-    private static int statusbarTextIconLayoutResId = 0;
-
     public static void setupStatusBar(Context mContext) {
-        statusbarTextIconLayoutResId = MainModule.resHooks.addFakeResource("statusbar_text_icon", R.layout.statusbar_text_icon, "layout");
         if (MainModule.mPrefs.getBoolean("system_statusbar_topmargin")) {
             int topMargin = MainModule.mPrefs.getInt("system_statusbar_topmargin_val", 1);
             MainModule.resHooks.setThemeValueReplacement("com.android.systemui", "dimen", "status_bar_padding_top", topMargin);
@@ -169,313 +170,399 @@ public class SystemUI {
         Settings.System.putLong(mContext.getContentResolver(), Helpers.modulePkg + ".systemui_restart_time", java.lang.System.currentTimeMillis());
     }
 
-    private static String getSlotNameByType(int mIconType) {
-        String slotName = "";
-        if (mIconType == 91) {
-            slotName = "battery_info";
-        }
-        else if (mIconType == 92) {
-            slotName = "device_temp";
-        }
-        return slotName;
-    }
+    private enum StatusBarMetric { BATTERY, TEMPERATURE, NETWORK, COMPACT }
+    private static final Map<TextView, StatusBarMetric> telemetryViews = new WeakHashMap<>();
+    private static WeakReference<TextView> telemetryClock = new WeakReference<>(null);
 
-    private static int getTypeBySlotName(String slotName) {
-        if ("battery_info".equals(slotName)) {
-            return 91;
-        }
-        else if ("device_temp".equals(slotName)) {
-            return 92;
-        }
-        return -1;
-    }
+    public static void MonitorDeviceInfoHook(PackageReadyParam lpparam, PrefMap<String, Object> prefs) {
+        boolean showBattery = prefs.getBoolean("system_statusbar_batterytempandcurrent");
+        boolean showTemperature = prefs.getBoolean("system_statusbar_showdevicetemperature");
+        boolean showNetwork = prefs.getBoolean("system_netspeed_independent");
+        boolean dualRows = prefs.getBoolean("system_statusbar_dualrows");
+        ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.phone.MiuiPhoneStatusBarView",
+                lpparam.getClassLoader(), "onFinishInflate", new MethodHook() {
+            private boolean polling;
 
-    public static void MonitorDeviceInfoHook(PackageReadyParam lpparam, PrefMap<String, Object> mPrefs) {
-        class TextIconInfo {
-            public boolean iconShow;
-            public int iconType;
-            public String iconText;
-        }
-        boolean showBatteryDetail = mPrefs.getBoolean("system_statusbar_batterytempandcurrent");
-        boolean showDeviceTemp = mPrefs.getBoolean("system_statusbar_showdevicetemperature");
-        boolean dualRows = mPrefs.getBoolean("system_statusbar_dualrows");
-        boolean batteryAtRight = showBatteryDetail && !dualRows && mPrefs.getBoolean("system_statusbar_batterytempandcurrent_atright");
-        boolean tempAtRight = showDeviceTemp && !dualRows && mPrefs.getBoolean("system_statusbar_showdevicetemperature_atright");
-        boolean batteryAtLeft = showBatteryDetail && !mPrefs.getBoolean("system_statusbar_batterytempandcurrent_atright");
-        boolean tempAtLeft = showDeviceTemp && !mPrefs.getBoolean("system_statusbar_showdevicetemperature_atright");
-        Class<?> ChargeUtilsClass = null;
-        if (showBatteryDetail) {
-            ChargeUtilsClass = findClassIfExists("com.miui.charge.ChargeUtils", lpparam.getClassLoader());
-        }
-        Class<?> finalChargeUtilsClass = ChargeUtilsClass;
-
-        ArrayList<Integer> customIconTypes = new ArrayList<Integer>();
-        if (batteryAtLeft || batteryAtRight) {
-            customIconTypes.add(91);
-        }
-        if (tempAtLeft || tempAtRight) {
-            customIconTypes.add(92);
-        }
-        if (!customIconTypes.isEmpty()) {
-            ModuleHelper.hookAllConstructors("com.android.systemui.statusbar.policy.NetworkSpeedController", lpparam.getClassLoader(), new MethodHook() {
-                @Override
-                protected void after(final MethodHookParam param) throws Throwable {
-                    Object iconController = XposedHelpers.getObjectField(param.getThisObject(), "mStatusBarIconController");
-                    for (int iconType:customIconTypes) {
-                        String slot = getSlotNameByType(iconType);
-                        XposedHelpers.callMethod(iconController, "setIcon", (CharSequence)null, slot, 0);
-                    }
-                }
-            });
-            ModuleHelper.hookAllMethods("com.android.systemui.statusbar.phone.ui.IconManager", lpparam.getClassLoader(), "addHolder", new MethodHook() {
-                @Override
-                protected void before(final MethodHookParam param) throws Throwable {
-                    if (param.getArgs().length != 4) return;
-                    Object iconHolder = param.getArgs()[3];
-                    int type = XposedHelpers.getIntField(iconHolder, "type");
-                    if (type == 91 || type == 92) {
-                        Context mContext = (Context) XposedHelpers.getObjectField(param.getThisObject(), "mContext");
-                        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) XposedHelpers.callMethod(param.getThisObject(), "onCreateLayoutParams");
-                        View iconView = createStatusbarTextIcon(mContext, lp, type, true);
-                        int i = (int) param.getArgs()[0];
-                        ViewGroup mGroup = (ViewGroup) XposedHelpers.getObjectField(param.getThisObject(), "mGroup");
-                        mGroup.addView(iconView, i);
-                        mStatusbarTextIcons.add(iconView);
-                        param.returnAndSkip(iconView);
-                    }
-                }
-            });
-            ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.phone.ui.StatusBarIconControllerImpl", lpparam.getClassLoader(), "setIcon", String.class, "com.android.systemui.statusbar.phone.StatusBarIconHolder", new MethodHook() {
-                @Override
-                protected void before(MethodHookParam param) throws Throwable {
-                    Object iconHolder = param.getArgs()[1];
-                    String slotName = (String) param.getArgs()[0];
-                    int iconType = getTypeBySlotName(slotName);
-                    if (iconType > 0 && customIconTypes.contains(iconType)) {
-                        XposedHelpers.setObjectField(iconHolder, "type", iconType);
-                    }
-                }
-            });
-        }
-        ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.views.NetworkSpeedView", lpparam.getClassLoader(), "getSlot", new MethodHook() {
             @Override
-            protected void before(final MethodHookParam param) throws Throwable {
-                View nsView = (View) param.getThisObject();
-                Object tagData = ModuleHelper.getViewInfo(nsView, "text_icon_type");
-                if (tagData != null) {
-                    param.returnAndSkip(getSlotNameByType((int)tagData));
+            protected void after(MethodHookParam param) {
+                if (!(param.getThisObject() instanceof View bar)) return;
+                View clockView = findStatusBarView(bar, "clock");
+                if (!(clockView instanceof TextView clock)) return;
+                telemetryClock = new WeakReference<>(clock);
+                boolean batteryRight = showBattery && prefs.getBoolean("system_statusbar_batterytempandcurrent_atright");
+                boolean tempRight = showTemperature && prefs.getBoolean("system_statusbar_showdevicetemperature_atright");
+                attachRightTelemetry(bar, showNetwork, batteryRight && !dualRows, tempRight && !dualRows);
+                if (clock.getParent() instanceof LinearLayout left) {
+                    int index = left.indexOfChild(clock) + 1;
+                    if (showBattery && !batteryRight) addTelemetryText(left, index++, true);
+                    if (showTemperature && !tempRight) addTelemetryText(left, index, false);
+                }
+                if (polling) return;
+                polling = true;
+                startTelemetryPolling(clock.getContext(), prefs, showBattery, showTemperature, showNetwork);
+            }
+        });
+    }
+
+    static View findStatusBarView(View bar, String name) {
+        int id = bar.getResources().getIdentifier(name, "id", "com.android.systemui");
+        return id == 0 ? null : bar.findViewById(id);
+    }
+
+    private static void attachRightTelemetry(View bar, boolean network, boolean battery, boolean temperature) {
+        if (!network && !battery && !temperature) return;
+        View contents = findStatusBarView(bar, "status_bar_contents");
+        View stockIcons = findStatusBarView(bar, "system_icons");
+        if (contents == null || stockIcons == null || !(contents.getParent() instanceof FrameLayout parent)) return;
+
+        LinearLayout row = new LinearLayout(bar.getContext());
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, contents.getPaddingTop(), 0, contents.getPaddingBottom());
+        parent.addView(row, new FrameLayout.LayoutParams(-2, -1, Gravity.RIGHT | Gravity.TOP));
+        if (network) addNetworkSpeedText(row);
+        if (battery) addTelemetryText(row, row.getChildCount(), true);
+        if (temperature) addTelemetryText(row, row.getChildCount(), false);
+        TextView compact = new TextView(bar.getContext());
+        compact.setTag("nuwa_compact_status_metrics");
+        compact.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        compact.setIncludeFontPadding(false);
+        compact.setMaxLines(2);
+        compact.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 7f);
+        compact.setAlpha(0f);
+        compact.setVisibility(View.GONE);
+        if (network && temperature) {
+            parent.addView(compact, new FrameLayout.LayoutParams(-2, -1, Gravity.RIGHT | Gravity.TOP));
+            telemetryViews.put(compact, StatusBarMetric.COMPACT);
+        }
+
+        int gap = (int) Helpers.dp2px(2);
+        int minNativeWidth = (int) Helpers.dp2px(78);
+        int originalPadding = stockIcons.getPaddingStart();
+        int[] origin = new int[2];
+        int[] stockPosition = new int[2];
+        int[] iconPosition = new int[2];
+        View icons = findStatusBarView(stockIcons, "statusIcons");
+        View batteryMeter = findStatusBarView(stockIcons, "battery");
+        ViewTreeObserver.OnGlobalLayoutListener position = () -> {
+            int width = row.getWidth();
+            parent.getLocationInWindow(origin);
+            stockIcons.getLocationInWindow(stockPosition);
+            WindowInsets insets = bar.getRootWindowInsets();
+            DisplayCutout cutout = insets == null ? null : insets.getDisplayCutout();
+            Rect topCutout = cutout == null ? null : cutout.getBoundingRectTop();
+            int start = parent.getWidth() / 2;
+            if (topCutout != null && !topCutout.isEmpty()) {
+                start = Math.max(start, topCutout.right - origin[0] + gap);
+            }
+            int nativeRight = stockPosition[0] + stockIcons.getWidth() - origin[0];
+            int requestedWidth = Math.min(width, Math.max(0, nativeRight - start - minNativeWidth));
+            // Give the native icon container a narrower measure spec so it can apply its slot priorities.
+            int padding = requestedWidth == 0 ? originalPadding : Math.max(originalPadding,
+                    start + requestedWidth + gap + origin[0] - stockPosition[0]);
+            if (stockIcons.getPaddingStart() != padding) {
+                stockIcons.setPaddingRelative(padding, stockIcons.getPaddingTop(),
+                        stockIcons.getPaddingEnd(), stockIcons.getPaddingBottom());
+            }
+            if (width == 0) return;
+            int right = firstVisibleStatusIcon(icons, batteryMeter, origin[0] + parent.getWidth(), iconPosition)
+                    - origin[0] - gap;
+            int available = right - start;
+            boolean show = available > 0 && stockIcons.isShown();
+            boolean useCompact = show && compact.getWidth() > 0 && available < 0.8f * width;
+            row.setAlpha(show && !useCompact ? 1f : 0f);
+            compact.setAlpha(useCompact ? 1f : 0f);
+            positionRightMeter(row, right, available);
+            if (useCompact) positionRightMeter(compact, right, available);
+        };
+        row.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View view) {
+                view.getViewTreeObserver().addOnGlobalLayoutListener(position);
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View view) {
+                stockIcons.setPaddingRelative(originalPadding, stockIcons.getPaddingTop(),
+                        stockIcons.getPaddingEnd(), stockIcons.getPaddingBottom());
+                if (view.getViewTreeObserver().isAlive()) {
+                    view.getViewTreeObserver().removeOnGlobalLayoutListener(position);
                 }
             }
         });
-        ModuleHelper.hookAllConstructors("com.android.systemui.statusbar.policy.NetworkSpeedController", lpparam.getClassLoader(), new MethodHook() {
-            Handler mBgHandler;
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                Context mContext = (Context) param.getArgs()[0];
-                final Handler mHandler = new Handler(Looper.getMainLooper()) {
-                    public void handleMessage(Message message) {
-                        if (message.what == 100021) {
-                            TextIconInfo tii = (TextIconInfo) message.obj;
-                            for (View tv : mStatusbarTextIcons) {
-                                Object tagData = ModuleHelper.getViewInfo(tv, "text_icon_type");
-                                if (tagData != null) {
-                                    int iconType = (int)tagData;
-                                    if (tii.iconType == iconType) {
-                                        XposedHelpers.callMethod(tv, "setVisibilityByController", tii.iconShow);
-                                        if (tii.iconShow) {
-                                            XposedHelpers.callMethod(tv, "setNetworkSpeed", tii.iconText, "");
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                };
-                mBgHandler = new Handler((Looper) param.getArgs()[1]) {
-                    public void handleMessage(Message message) {
-                        if (message.what == 200021) {
-                            String batteryInfo = "";
-                            String deviceInfo = "";
-                            boolean showBatteryInfo = showBatteryDetail;
-                            if (showBatteryInfo && mPrefs.getBoolean("system_statusbar_batterytempandcurrent_incharge") && finalChargeUtilsClass != null) {
-                                Object batteryStatus = ModuleHelper.getStaticObjectFieldSilently(finalChargeUtilsClass, "sBatteryStatus");
-                                if (ModuleHelper.NOT_EXIST_SYMBOL.equals(batteryStatus) || batteryStatus == null) {
-                                    showBatteryInfo = false;
-                                } else {
-                                    showBatteryInfo = (boolean) XposedHelpers.callMethod(batteryStatus, "isCharging");
-                                }
-                            }
-                            PowerManager powerMgr = (PowerManager) mContext.getSystemService(Context.POWER_SERVICE);
-                            boolean isScreenOn = powerMgr.isInteractive();
-                            if (isScreenOn) {
-                                Properties props = null;
-                                String cpuProps = null;
-                                FileInputStream fis = null;
-                                RandomAccessFile cpuReader = null;
-                                try {
-                                    fis = new FileInputStream("/sys/class/power_supply/battery/uevent");
-                                    props = new Properties();
-                                    props.load(fis);
-                                    if (showDeviceTemp) {
-                                        int thermalId = ModuleHelper.getCPUThermalId();
-                                        if (thermalId != -1) {
-                                            cpuReader = new RandomAccessFile("/sys/devices/virtual/thermal/thermal_zone" + thermalId + "/temp", "r");
-                                            cpuProps = cpuReader.readLine();
-                                        }
-                                    }
-                                } catch (Throwable ign) {
-                                } finally {
-                                    try {
-                                        if (fis != null) {
-                                            fis.close();
-                                        }
-                                        if (cpuReader != null) {
-                                            cpuReader.close();
-                                        }
-                                    } catch (Throwable ign) {
-                                    }
-                                }
-                                if (showBatteryInfo && props != null) {
-                                    int opt = mPrefs.getStringAsInt("system_statusbar_batterytempandcurrent_content", 1);
-                                    String simpleTempVal = "";
-                                    if (opt == 1 || opt == 4) {
-                                        boolean decimal = mPrefs.getBoolean("system_statusbar_batterytempandcurrent_temp_decimal");
-                                        int tempVal = 0;
-                                        if (!TextUtils.isEmpty(props.getProperty("POWER_SUPPLY_TEMP"))) {
-                                            tempVal = Integer.parseInt(props.getProperty("POWER_SUPPLY_TEMP"));
-                                        }
-                                        if (decimal) {
-                                            simpleTempVal = String.valueOf(tempVal / 10f);
-                                        }
-                                        else {
-                                            simpleTempVal = tempVal % 10 == 0 ? (String.valueOf(tempVal / 10)) : (String.valueOf(tempVal / 10f));
-                                        }
-                                    }
-                                    String currVal = "";
-                                    String preferred = "mA";
-                                    float currentRatio = 1000f;
-                                    if (mPrefs.getBoolean("system_statusbar_batterytempandcurrent_fixcurrentratio")) {
-                                        currentRatio = 1f;
-                                    }
-                                    int curReadVal = 0;
-                                    if (!TextUtils.isEmpty(props.getProperty("POWER_SUPPLY_CURRENT_NOW"))) {
-                                        curReadVal = Integer.parseInt(props.getProperty("POWER_SUPPLY_CURRENT_NOW"));
-                                    }
-                                    int rawCurr = -1 * Math.round(curReadVal / currentRatio);
-                                    if (opt == 1 || opt == 3 || opt == 5) {
-                                        if (mPrefs.getBoolean("system_statusbar_batterytempandcurrent_positive")) {
-                                            rawCurr = Math.abs(rawCurr);
-                                        }
-                                        if (Math.abs(rawCurr) > 999) {
-                                            currVal = String.format("%.2f", rawCurr / 1000f);
-                                            preferred = "A";
-                                        } else {
-                                            currVal = String.valueOf(rawCurr);
-                                        }
-                                    }
-                                    int hideUnit = mPrefs.getStringAsInt("system_statusbar_batterytempandcurrent_hideunit", 0);
-                                    String tempUnit = (hideUnit == 1 || hideUnit == 2) ? "" : "℃";
-                                    String powerUnit = (hideUnit == 1 || hideUnit == 3) ? "" : "W";
-                                    String currUnit = (hideUnit == 1 || hideUnit == 3) ? "" : preferred;
-                                    String simpleWatt = "";
-                                    if (opt == 2 || opt == 4 || opt == 5) {
-                                        float voltVal = 0;
-                                        if (!TextUtils.isEmpty(props.getProperty("POWER_SUPPLY_VOLTAGE_NOW"))) {
-                                            voltVal = Integer.parseInt(props.getProperty("POWER_SUPPLY_VOLTAGE_NOW")) / 1000f / 1000f;
-                                        }
-                                        simpleWatt = String.format(Locale.getDefault(), "%.2f", Math.abs(voltVal * rawCurr) / 1000);
-                                    }
-                                    if (opt == 1) {
-                                        String splitChar = mPrefs.getBoolean("system_statusbar_batterytempandcurrent_singlerow") ? " " : "\n";
-                                        batteryInfo = simpleTempVal + tempUnit + splitChar + currVal + currUnit;
-                                        if (mPrefs.getBoolean("system_statusbar_batterytempandcurrent_reverseorder")) {
-                                            batteryInfo = currVal + currUnit + splitChar + simpleTempVal + tempUnit;
-                                        }
-                                    }
-                                    else if (opt == 4) {
-                                        String splitChar = mPrefs.getBoolean("system_statusbar_batterytempandcurrent_singlerow") ? " " : "\n";
-                                        batteryInfo = simpleTempVal + tempUnit + splitChar + simpleWatt + powerUnit;
-                                        if (mPrefs.getBoolean("system_statusbar_batterytempandcurrent_reverseorder")) {
-                                            batteryInfo = simpleWatt + powerUnit + splitChar + simpleTempVal + tempUnit;
-                                        }
-                                    } else if (opt == 2) {
-                                        batteryInfo = simpleWatt + powerUnit;
-                                    } else if (opt == 5) {
-                                        String splitChar = mPrefs.getBoolean("system_statusbar_batterytempandcurrent_singlerow") ? " " : "\n";
-                                        batteryInfo = currVal + currUnit + splitChar + simpleWatt + powerUnit;
-                                        if (mPrefs.getBoolean("system_statusbar_batterytempandcurrent_reverseorder")) {
-                                            batteryInfo = simpleWatt + powerUnit + splitChar + currVal + currUnit;
-                                        }
-                                    }
-                                    else {
-                                        batteryInfo = currVal + currUnit;
-                                    }
-                                }
-                                if (showDeviceTemp && props != null && cpuProps != null) {
-                                    int batteryTempVal = Integer.parseInt(props.getProperty("POWER_SUPPLY_TEMP"));
-                                    int cpuTempVal = Integer.parseInt(cpuProps);
-                                    String simpleBatteryTemp = String.format(Locale.getDefault(), "%.1f", batteryTempVal / 10f);
-                                    String simpleCpuTemp = String.format(Locale.getDefault(), "%.1f", cpuTempVal / 1000f);
-                                    int opt = mPrefs.getStringAsInt("system_statusbar_showdevicetemperature_content", 1);
-                                    boolean hideUnit = mPrefs.getBoolean("system_statusbar_showdevicetemperature_hideunit");
-                                    String tempUnit = hideUnit ? "" : "℃";
-                                    if (opt == 1) {
-                                        String splitChar = mPrefs.getBoolean("system_statusbar_showdevicetemperature_singlerow")
-                                            ? " " : "\n";
-                                        deviceInfo = simpleBatteryTemp + tempUnit + splitChar + simpleCpuTemp + tempUnit;
-                                        if (mPrefs.getBoolean("system_statusbar_showdevicetemperature_reverseorder")) {
-                                            deviceInfo = simpleCpuTemp + tempUnit + splitChar + simpleBatteryTemp + tempUnit;
-                                        }
-                                    } else if (opt == 2) {
-                                        deviceInfo = simpleBatteryTemp + tempUnit;
-                                    } else {
-                                        deviceInfo = simpleCpuTemp + tempUnit;
-                                    }
-                                }
-                                if (showBatteryDetail) {
-                                    TextIconInfo tii = new TextIconInfo();
-                                    tii.iconShow = showBatteryInfo;
-                                    tii.iconText = batteryInfo;
-                                    tii.iconType = 91;
-                                    mHandler.obtainMessage(100021, tii).sendToTarget();
-                                }
-                                if (showDeviceTemp) {
-                                    TextIconInfo tii = new TextIconInfo();
-                                    tii.iconShow = true;
-                                    tii.iconText = deviceInfo;
-                                    tii.iconType = 92;
-                                    mHandler.obtainMessage(100021, tii).sendToTarget();
-                                }
-                            }
-                        }
-                        mBgHandler.removeMessages(200021);
-                        mBgHandler.sendEmptyMessageDelayed(200021, 2000);
-                    }
-                };
-                mBgHandler.sendEmptyMessage(200021);
+    }
+
+    private static void positionRightMeter(View meter, int right, int available) {
+        int width = meter.getWidth();
+        meter.setPivotX(width);
+        meter.setScaleX(Math.max(0f, Math.min(1f, available / (float) width)));
+        meter.setTranslationX(right - meter.getRight());
+    }
+
+    private static int firstVisibleStatusIcon(View icons, View battery, int rightEdge, int[] position) {
+        int first = rightEdge;
+        if (battery != null && battery.isShown() && battery.getWidth() > 0) {
+            battery.getLocationInWindow(position);
+            first = Math.min(first, position[0]);
+        }
+        if (!(icons instanceof ViewGroup group)) return first;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View icon = group.getChildAt(i);
+            if (!icon.isShown() || icon.getWidth() == 0 || icon.getAlpha() <= 0f) continue;
+            Object state = ModuleHelper.getObjectFieldSilently(icon, "iconVisibleState");
+            if (!(state instanceof Integer)) state = ModuleHelper.getObjectFieldSilently(icon, "mVisibleState");
+            if (Integer.valueOf(2).equals(state)) continue;
+            icon.getLocationInWindow(position);
+            first = Math.min(first, position[0]);
+        }
+        return first;
+    }
+
+    private static void addNetworkSpeedText(LinearLayout row) {
+        PrefMap<String, Object> prefs = MainModule.mPrefs;
+        TextView label = new TextView(row.getContext());
+        label.setTag("nuwa_network_speed");
+        label.setIncludeFontPadding(false);
+        label.setMaxLines(2);
+        label.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        label.setVisibility(View.GONE);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_DIP, prefs.getInt("system_netspeed_fontsize", 13) * 0.5f);
+        if (prefs.getBoolean("system_netspeed_boldfont")) label.setTypeface(Typeface.DEFAULT_BOLD);
+        int start = (int) Helpers.dp2px(prefs.getInt("system_netspeed_leftmargin", 0) * 0.5f + 2f);
+        int end = (int) Helpers.dp2px(prefs.getInt("system_netspeed_rightmargin", 0) * 0.5f + 2f);
+        label.setPaddingRelative(start, 0, end, 0);
+        label.setTranslationY(Helpers.dp2px((prefs.getInt("system_netspeed_verticaloffset", 8) - 8) * 0.5f));
+        int align = prefs.getStringAsInt("system_detailednetspeed_align", 1);
+        if (align > 1) {
+            label.setTextAlignment(switch (align) {
+                case 3 -> View.TEXT_ALIGNMENT_CENTER;
+                case 4 -> View.TEXT_ALIGNMENT_TEXT_END;
+                default -> View.TEXT_ALIGNMENT_TEXT_START;
+            });
+        }
+        int fixedWidth = prefs.getInt("system_netspeed_fixedcontent_width", 10);
+        int width = fixedWidth > 10 ? (int) Helpers.dp2px(fixedWidth) : -2;
+        row.addView(label, new LinearLayout.LayoutParams(width, -1));
+        telemetryViews.put(label, StatusBarMetric.NETWORK);
+    }
+
+    private static void startTelemetryPolling(Context context, PrefMap<String, Object> prefs,
+                                               boolean showBattery, boolean showTemperature, boolean showNetwork) {
+        HandlerThread thread = new HandlerThread("Nuwa status bar metrics");
+        thread.start();
+        Handler background = new Handler(thread.getLooper());
+        Handler main = new Handler(Looper.getMainLooper());
+        PowerManager power = context.getSystemService(PowerManager.class);
+        KeyguardManager keyguard = context.getSystemService(KeyguardManager.class);
+        NetworkSpeedSample network = showNetwork ? new NetworkSpeedSample() : null;
+        watchKeyguard(context, keyguard, locked -> {
+            if (locked) {
+                updateDeviceInfoIcons("", "", "");
+                if (network != null) background.post(network::reset);
             }
         });
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                if (power != null && power.isInteractive() && !isKeyguardLocked(keyguard)
+                        && telemetryViews.keySet().stream().anyMatch(View::isAttachedToWindow)) {
+                    background.post(() -> {
+                        try {
+                            BatteryTelemetry battery = showBattery || showTemperature ? BatteryTelemetry.read(context) : null;
+                            String batteryInfo = showBattery ? formatStatusBarBattery(battery, prefs) : "";
+                            String deviceTemp = showTemperature
+                                    ? formatStatusBarTemperature(battery.temperatureTenths(), prefs) : "";
+                            String networkText = network == null ? "" : network.update(context, prefs);
+                            main.post(() -> {
+                                if (!isKeyguardLocked(keyguard)) updateDeviceInfoIcons(batteryInfo, deviceTemp, networkText);
+                            });
+                        } catch (RuntimeException e) {
+                            XposedHelpers.log("Unable to update device telemetry", e);
+                        }
+                    });
+                }
+                main.postDelayed(this, showNetwork ? Math.min(2000, networkInterval(prefs)) : 2000);
+            }
+        });
+    }
+
+    private static long networkInterval(PrefMap<String, Object> prefs) {
+        return Math.max(1, Math.min(10, prefs.getInt("system_netspeedinterval", 4))) * 1000L;
+    }
+
+    private static final class NetworkSpeedSample {
+        private long time;
+        private long rx;
+        private long tx;
+        private String text = "";
+
+        void reset() {
+            time = 0;
+            text = "";
+        }
+
+        String update(Context context, PrefMap<String, Object> prefs) {
+            long now = SystemClock.elapsedRealtime();
+            long incoming = TrafficStats.getTotalRxBytes();
+            long outgoing = TrafficStats.getTotalTxBytes();
+            if (incoming < 0 || outgoing < 0) {
+                reset();
+                return text;
+            }
+            long interval = networkInterval(prefs);
+            long elapsed = now - time;
+            if (time != 0 && elapsed + 50 < interval) return text;
+            long down = 0;
+            long up = 0;
+            if (time != 0 && elapsed <= interval * 3 && incoming >= rx && outgoing >= tx) {
+                down = Math.round((incoming - rx) * 1000d / elapsed);
+                up = Math.round((outgoing - tx) * 1000d / elapsed);
+            }
+            time = now;
+            rx = incoming;
+            tx = outgoing;
+            text = formatNetworkSpeed(context, prefs, down, up);
+            return text;
+        }
+    }
+
+    private static String formatNetworkSpeed(Context context, PrefMap<String, Object> prefs, long down, long up) {
+        long threshold = prefs.getBoolean("system_detailednetspeed_low")
+                ? prefs.getInt("system_detailednetspeed_lowlevel", 1) * 1024L : 0L;
+        int style = prefs.getStringAsInt("system_detailednetspeed_style", 1);
+        if (style != 2) {
+            long displayed = style == 3 ? down : up + down;
+            return displayed < threshold ? "" : humanReadableByteCount(context, displayed);
+        }
+        int icons = prefs.getStringAsInt("system_detailednetspeed_icon", 2);
+        String upSuffix = icons == 2 ? (up < threshold ? "△" : "▲") : icons == 3 ? (up < threshold ? " ☖" : " ☗") : "";
+        String downSuffix = icons == 2 ? (down < threshold ? "▽" : "▼") : icons == 3 ? (down < threshold ? " ⛉" : " ⛊") : "";
+        String send = up < threshold ? "" : humanReadableByteCount(context, up) + upSuffix;
+        String receive = down < threshold ? "" : humanReadableByteCount(context, down) + downSuffix;
+        if (send.isEmpty()) return receive;
+        return receive.isEmpty() ? send : send + "\n" + receive;
+    }
+
+    private static boolean isKeyguardLocked(KeyguardManager keyguard) {
+        return keyguard != null && keyguard.isKeyguardLocked();
+    }
+
+    private static void watchKeyguard(Context context, KeyguardManager keyguard, Consumer<Boolean> listener) {
+        if (keyguard == null) return;
+        try {
+            keyguard.addKeyguardLockedStateListener(context.getMainExecutor(), listener::accept);
+        } catch (SecurityException e) {
+            XposedHelpers.log("Status bar lock-state listener unavailable", e);
+        }
+    }
+
+    private static void updateDeviceInfoIcons(String batteryInfo, String deviceTemp, String networkSpeed) {
+        TextView clock = telemetryClock.get();
+        for (var entry : telemetryViews.entrySet()) {
+            TextView view = entry.getKey();
+            if (view == null || !view.isAttachedToWindow()) continue;
+            String text = switch (entry.getValue()) {
+                case BATTERY -> batteryInfo;
+                case TEMPERATURE -> deviceTemp;
+                case NETWORK -> networkSpeed;
+                case COMPACT -> compactRightMetrics(networkSpeed, deviceTemp);
+            };
+            if (!TextUtils.equals(text, view.getText())) view.setText(text);
+            if (clock != null) {
+                view.setTextColor(clock.getCurrentTextColor());
+                if (entry.getValue() == StatusBarMetric.NETWORK
+                        && MainModule.mPrefs.getBoolean("system_netspeed_use_clock_style")) {
+                    view.setTypeface(clock.getTypeface());
+                }
+            }
+            view.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+    }
+
+    private static String compactRightMetrics(String network, String temperature) {
+        String speed = network.replace('\n', ' ');
+        String heat = temperature.replace('\n', ' ').replace('℃', '°');
+        if (speed.isEmpty()) return heat;
+        return heat.isEmpty() ? speed : speed + "\n" + heat;
+    }
+
+    private static String formatStatusBarBattery(BatteryTelemetry battery, PrefMap<String, Object> prefs) {
+        String key = "system_statusbar_batterytempandcurrent_";
+        if (prefs.getBoolean(key + "incharge") && !battery.charging()) return "";
+        int content = prefs.getStringAsInt(key + "content", 1);
+        int units = prefs.getStringAsInt(key + "hideunit", 0);
+        boolean hideElectricalUnits = units == 1 || units == 3;
+        String temperature = "";
+        String current = "";
+        String wattage = "";
+        Integer tenths = battery.temperatureTenths();
+        if (tenths != null) {
+            temperature = !prefs.getBoolean(key + "temp_decimal") && tenths % 10 == 0
+                    ? String.valueOf(tenths / 10) : String.valueOf(tenths / 10f);
+            if (units != 1 && units != 2) temperature += "℃";
+        }
+        if (battery.currentMicroamps() != null) {
+            float ratio = prefs.getBoolean(key + "fixcurrentratio") ? 1f : 1000f;
+            int milliamps = Math.round(-battery.currentMicroamps() / ratio);
+            if (prefs.getBoolean(key + "positive")) milliamps = Math.abs(milliamps);
+            if (Math.abs(milliamps) >= 1000) {
+                current = String.format(Locale.getDefault(), "%.2f", milliamps / 1000f);
+                if (!hideElectricalUnits) current += "A";
+            } else {
+                current = String.valueOf(milliamps);
+                if (!hideElectricalUnits) current += "mA";
+            }
+            if (battery.voltageMicrovolts() != null) {
+                double watts = Math.abs(milliamps / 1000d * (battery.voltageMicrovolts() / 1_000_000d));
+                wattage = String.format(Locale.getDefault(), "%.2f", watts);
+                if (!hideElectricalUnits) wattage += "W";
+            }
+        }
+        return switch (content) {
+            case 1 -> joinTelemetry(prefs, key, temperature, current);
+            case 2 -> wattage;
+            case 4 -> joinTelemetry(prefs, key, temperature, wattage);
+            case 5 -> joinTelemetry(prefs, key, current, wattage);
+            default -> current;
+        };
+    }
+
+    private static String formatStatusBarTemperature(Integer batteryTenths, PrefMap<String, Object> prefs) {
+        String key = "system_statusbar_showdevicetemperature_";
+        int content = prefs.getStringAsInt(key + "content", 1);
+        String unit = prefs.getBoolean(key + "hideunit") ? "" : "℃";
+        Integer cpuMillidegrees = content == 2 ? null : BatteryTelemetry.cpuTemperatureMillidegrees();
+        String battery = batteryTenths == null ? "" : String.format(Locale.getDefault(), "%.1f", batteryTenths / 10f) + unit;
+        String cpu = cpuMillidegrees == null ? "" : String.format(Locale.getDefault(), "%.1f", cpuMillidegrees / 1000f) + unit;
+        return switch (content) {
+            case 1 -> joinTelemetry(prefs, key, battery, cpu);
+            case 2 -> battery;
+            default -> cpu;
+        };
+    }
+
+    private static String joinTelemetry(PrefMap<String, Object> prefs, String key, String first, String second) {
+        if (first.isEmpty()) return second;
+        if (second.isEmpty()) return first;
+        String separator = prefs.getBoolean(key + "singlerow") ? " " : "\n";
+        return prefs.getBoolean(key + "reverseorder") ? second + separator + first : first + separator + second;
     }
 
     private static TextView getIconTextView(View iconView) {
         return (TextView) XposedHelpers.getObjectField(iconView, "mNetworkSpeedNumberText");
     }
 
-    private static void initStatusbarTextIcon(Context mContext, int iconType, View iconView, boolean fromController) {
-        if (!fromController) {
-            XposedHelpers.callMethod(iconView, "setBlocked", false);
-        }
-        TextView iconTextView = getIconTextView(iconView);
-        Resources res = mContext.getResources();
-        int styleId = res.getIdentifier("TextAppearance.StatusBar.Clock", "style", "com.android.systemui");
-        iconTextView.setTextAppearance(styleId);
-        String subKey = "";
-        if (iconType == 91) {
-            subKey = "batterytempandcurrent";
-        }
-        else if (iconType == 92) {
-            subKey = "showdevicetemperature";
-        }
+    private static void addTelemetryText(LinearLayout group, int index, boolean battery) {
+        Context context = group.getContext();
+        TextView iconTextView = new TextView(context);
+        int styleId = context.getResources().getIdentifier("TextAppearance.StatusBar.Clock", "style", "com.android.systemui");
+        if (styleId != 0) iconTextView.setTextAppearance(styleId);
+        iconTextView.setGravity(Gravity.CENTER_VERTICAL);
+        iconTextView.setIncludeFontPadding(false);
+        iconTextView.setMaxLines(1);
+        iconTextView.setVisibility(View.GONE);
+        iconTextView.setTag(battery ? "nuwa_battery_info" : "nuwa_device_temp");
+        iconTextView.setLayoutParams(new LinearLayout.LayoutParams(-2, -1));
+        String subKey = battery ? "batterytempandcurrent" : "showdevicetemperature";
         float fontSize = MainModule.mPrefs.getInt("system_statusbar_" + subKey + "_fontsize", 16) * 0.5f;
         int opt = MainModule.mPrefs.getStringAsInt("system_statusbar_" + subKey + "_content", 1);
         if ((opt == 1 || opt == 4 || opt == 5) && !MainModule.mPrefs.getBoolean("system_statusbar_" + subKey + "_singlerow")) {
@@ -519,20 +606,9 @@ public class SystemUI {
         else if (align == 4) {
             iconTextView.setTextAlignment(View.TEXT_ALIGNMENT_TEXT_END);
         }
+        group.addView(iconTextView, index);
+        telemetryViews.put(iconTextView, battery ? StatusBarMetric.BATTERY : StatusBarMetric.TEMPERATURE);
     }
-
-    private static View createStatusbarTextIcon(Context mContext, LinearLayout.LayoutParams lp, int iconType, boolean fromController) {
-        View iconView = LayoutInflater.from(mContext).inflate(statusbarTextIconLayoutResId, null);
-        ModuleHelper.setViewInfo(iconView, "text_icon_type", iconType);
-        iconView.setLayoutParams(lp);
-        View mNumber = iconView.findViewWithTag("network_speed_number");
-        XposedHelpers.setObjectField(iconView, "mNetworkSpeedNumberText", mNumber);
-        View mUnit = iconView.findViewWithTag("network_speed_unit");
-        XposedHelpers.setObjectField(iconView, "mNetworkSpeedUnitText", mUnit);
-        initStatusbarTextIcon(mContext, iconType, iconView, fromController);
-        return iconView;
-    }
-    static final ArrayList<View> mStatusbarTextIcons = new ArrayList<View>();
 
     public static void AddCustomTileHook(PackageReadyParam lpparam) {
         final boolean enable5G = MainModule.mPrefs.getBoolean("system_fivegtile");
@@ -880,29 +956,16 @@ public class SystemUI {
                 boolean showDeviceTemp = MainModule.mPrefs.getBoolean("system_statusbar_showdevicetemperature");
                 boolean batteryAtRight = showBatteryDetail && MainModule.mPrefs.getBoolean("system_statusbar_batterytempandcurrent_atright");
                 boolean tempAtRight = showDeviceTemp && MainModule.mPrefs.getBoolean("system_statusbar_showdevicetemperature_atright");
-                ArrayList<Integer> customIconTypes = new ArrayList<Integer>();
-                if (batteryAtRight) {
-                    customIconTypes.add(91);
-                }
-                if (tempAtRight) {
-                    customIconTypes.add(92);
-                }
-                if (!customIconTypes.isEmpty()) {
-                    Object DarkIconDispatcher = ModuleHelper.getDepInstance(lpparam.getClassLoader(), "com.android.systemui.plugins.DarkIconDispatcher");
-                    for (int iconType:customIconTypes) {
-                        View iconView = createStatusbarTextIcon(mContext, new LinearLayout.LayoutParams(-2, -2), iconType, false);
-                        secondRight.addView(iconView, 0);
-                        mStatusbarTextIcons.add(iconView);
-                        XposedHelpers.callMethod(DarkIconDispatcher, "addDarkReceiver", iconView);
-                    }
-                }
+                if (batteryAtRight) addTelemetryText(secondRight, 0, true);
+                if (tempAtRight) addTelemetryText(secondRight, secondRight.getChildCount(), false);
 
                 statusBarcontents.removeView(rightContainer);
 
                 XposedHelpers.setAdditionalInstanceField(param.getThisObject(), "leftLayout", leftLayout);
                 XposedHelpers.setAdditionalInstanceField(param.getThisObject(), "rightLayout", rightLayout);
 
-                if (MainModule.mPrefs.getBoolean("system_statusbar_netspeed_atsecondrow")) {
+                if (!MainModule.mPrefs.getBoolean("system_netspeed_independent")
+                        && MainModule.mPrefs.getBoolean("system_statusbar_netspeed_atsecondrow")) {
                     ModuleHelper.hookAllMethods("com.android.systemui.statusbar.phone.ui.StatusBarIconControllerImpl", lpparam.getClassLoader(), "setNetworkSpeedIcon", new MethodHook() {
                         View networkSpeedView = null;
                         @Override
@@ -1440,16 +1503,11 @@ public class SystemUI {
         boolean dualRows = mPrefs.getBoolean("system_statusbar_dualrows");
         boolean swapWifiSignal = mPrefs.getBoolean("system_statusbaricons_swap_wifi_mobile");
         boolean moveSignalLeft = mPrefs.getBoolean("system_statusbaricons_wifi_mobile_atleft");
-        boolean netspeedAtRow2 = dualRows && mPrefs.getBoolean("system_statusbar_netspeed_atsecondrow");
-        boolean showBatteryDetail = mPrefs.getBoolean("system_statusbar_batterytempandcurrent");
-        boolean showDeviceTemp = mPrefs.getBoolean("system_statusbar_showdevicetemperature");
-        boolean batteryAtRight = showBatteryDetail && !dualRows && mPrefs.getBoolean("system_statusbar_batterytempandcurrent_atright");
-        boolean tempAtRight = showDeviceTemp && !dualRows && mPrefs.getBoolean("system_statusbar_showdevicetemperature_atright");
-        boolean batteryAtLeft = showBatteryDetail && !mPrefs.getBoolean("system_statusbar_batterytempandcurrent_atright");
-        boolean tempAtLeft = showDeviceTemp && !mPrefs.getBoolean("system_statusbar_showdevicetemperature_atright");
+        boolean netspeedAtRow2 = dualRows && !mPrefs.getBoolean("system_netspeed_independent") && mPrefs.getBoolean("system_statusbar_netspeed_atsecondrow");
 
         HashSet<String> leftIcons = new HashSet<String>();
-        if (!netspeedAtRow2 && mPrefs.getBoolean("system_statusbar_netspeed_atleft")) {
+        if (!netspeedAtRow2 && !mPrefs.getBoolean("system_netspeed_independent")
+                && mPrefs.getBoolean("system_statusbar_netspeed_atleft")) {
             leftIcons.add("network_speed");
         }
         if (mPrefs.getBoolean("system_statusbar_gps_atleft")) {
@@ -1463,12 +1521,6 @@ public class SystemUI {
         }
         if (mPrefs.getBoolean("system_statusbar_dnd_atleft")) {
             leftIcons.add("zen");
-        }
-        if (batteryAtLeft) {
-            leftIcons.add("battery_info");
-        }
-        if (tempAtLeft) {
-            leftIcons.add("device_temp");
         }
 
         List<String> signalRelatedIcons;
@@ -1489,17 +1541,6 @@ public class SystemUI {
                 ArrayList<String> allStatusIcons = new ArrayList<String>(Arrays.asList((String[]) param.getArgs()[0]));
                 Class<?> MiuiIconManagerUtils = findClass("com.android.systemui.statusbar.phone.MiuiIconManagerUtils", lpparam.getClassLoader());
                 ArrayList<String> rightBlockList = (ArrayList<String>) ModuleHelper.getStaticObjectFieldSilently(MiuiIconManagerUtils, "RIGHT_BLOCK_LIST");
-                ArrayList<String> customIcons = new ArrayList<String>();
-                if (batteryAtLeft || batteryAtRight) {
-                    customIcons.add("battery_info");
-                }
-                if (tempAtLeft || tempAtRight) {
-                    customIcons.add("device_temp");
-                }
-                if (!customIcons.isEmpty()) {
-                    int netspeedIndex = allStatusIcons.indexOf("network_speed") + 1;
-                    allStatusIcons.addAll(netspeedIndex, customIcons);
-                }
                 if (netspeedAtRow2) {
                     rightBlockList.add("network_speed");
                 }
@@ -1536,8 +1577,6 @@ public class SystemUI {
                     }
                     allStatusIcons.removeAll(signalRelatedIcons);
                     allStatusIcons.addAll(realSignalIcons);
-                }
-                if (!customIcons.isEmpty() || swapWifiSignal) {
                     param.getArgs()[0] = allStatusIcons.toArray(new String[0]);
                 }
             }
@@ -3031,6 +3070,10 @@ public class SystemUI {
     }
 
     public static void HideSignalIconsHook (PackageReadyParam lpparam) {
+        if (MainModule.mPrefs.getBoolean("system_statusbaricons_signal")) {
+            WifiMobileSignalVisibility.install(lpparam.getClassLoader(),
+                    MainModule.mPrefs.getBoolean("system_statusbaricons_signal_wificonnected"));
+        }
         Class<?> MiuiCellularIconVM = findClass("com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.MiuiCellularIconVM", lpparam.getClassLoader());
         ModuleHelper.hookAllConstructors(MiuiCellularIconVM, new MethodHook() {
             private boolean reportedUnexpectedState;
@@ -3791,17 +3834,20 @@ public class SystemUI {
                 lpparam.getClassLoader(), "onViewCreated", View.class, Bundle.class, new MethodHook() {
                     @Override
                     protected void after(MethodHookParam param) {
-                        View view = (View) param.getArgs()[0];
-                        ScreenshotVisibility receiver = new ScreenshotVisibility(view);
-                        try {
-                            view.getContext().registerReceiver(receiver, new IntentFilter(MIUI_SCREENSHOT),
-                                    MIUI_INTERNAL_PERMISSION, null, Context.RECEIVER_EXPORTED);
-                            view.addOnAttachStateChangeListener(receiver);
-                        } catch (RuntimeException error) {
-                            XposedHelpers.log("Unable to register the screenshot visibility receiver: " + error.getClass().getSimpleName());
-                        }
+                        registerScreenshotVisibility((View) param.getArgs()[0]);
                     }
                 });
+    }
+
+    private static void registerScreenshotVisibility(View view) {
+        ScreenshotVisibility receiver = new ScreenshotVisibility(view);
+        try {
+            view.getContext().registerReceiver(receiver, new IntentFilter(MIUI_SCREENSHOT),
+                    MIUI_INTERNAL_PERMISSION, null, Context.RECEIVER_EXPORTED);
+            view.addOnAttachStateChangeListener(receiver);
+        } catch (RuntimeException error) {
+            XposedHelpers.log("Unable to register the screenshot visibility receiver: " + error.getClass().getSimpleName());
+        }
     }
 
     private static final class ScreenshotVisibility extends BroadcastReceiver
@@ -3848,27 +3894,16 @@ public class SystemUI {
     }
 
     public static void HideNavBarBeforeScreenshotHook(PackageReadyParam lpparam) {
-        MethodHook hideNavHook = new MethodHook() {
-            int visibleState = 0;
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                View view = (View) XposedHelpers.getObjectField(param.getThisObject(), "mView");
-                BroadcastReceiver br = new BroadcastReceiver() {
+        ClassLoader loader = lpparam.getClassLoader();
+        Class<?> navigation = findClassIfExists("com.android.systemui.navigationbar.views.NavigationBarView", loader);
+        if (navigation == null) navigation = findClassIfExists("com.android.systemui.navigationbar.NavigationBarView", loader);
+        if (navigation == null) return;
+        ModuleHelper.findAndHookMethod(navigation, "onFinishInflate", new MethodHook() {
                     @Override
-                    public void onReceive(Context context, Intent intent) {
-                        if ("miui.intent.TAKE_SCREENSHOT".equals(intent.getAction())) {
-                            boolean finished = intent.getBooleanExtra("IsFinished", true);
-                            if (!finished) {
-                                visibleState = view.getVisibility();
-                            }
-                            view.setVisibility(finished ? visibleState : View.INVISIBLE);
-                        }
+                    protected void after(MethodHookParam param) {
+                        if (param.getThisObject() instanceof View view) registerScreenshotVisibility(view);
                     }
-                };
-                view.getContext().registerReceiver(br, new IntentFilter("miui.intent.TAKE_SCREENSHOT"), Context.RECEIVER_EXPORTED);
-            }
-        };
-        ModuleHelper.findAndHookMethod("com.android.systemui.navigationbar.NavigationBar", lpparam.getClassLoader(), "onInit", hideNavHook);
+                });
     }
 
     private static Bundle clickNotifyOptions;
