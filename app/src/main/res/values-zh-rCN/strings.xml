@@ -203,7 +203,7 @@
     <string name="system_chargeanimtime_title">充电动画显示时间</string>
     <string name="system_chargeanimtime_summ">充电动画显示多久</string>
     <string name="system_nolightuponcharges_title">充电时不点亮屏幕</string>
-    <string name="system_nolightuponcharges_summ">连接或者断开充电器时不亮屏</string>
+    <string name="system_nolightuponcharges_summ">连接或断开充电器时不亮屏。选择「启用」后，需在 LSPosed 勾选系统框架并重启手机。</string>
     <string name="system_nolightuponheadset_title">连接耳机时不亮屏</string>
     <string name="system_nolightuponheadset_summ">连接耳机时不亮屏</string>
     <string name="system_lstimeout_title">锁屏屏幕超时</string>

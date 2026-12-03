@@ -209,7 +209,7 @@
     <string name="system_chargeanimtime_title">Charge animation screen timeout</string>
     <string name="system_chargeanimtime_summ">How long screen should be kept on after charging animation starts</string>
     <string name="system_nolightuponcharges_title">No screen light up on charge</string>
-    <string name="system_nolightuponcharges_summ">Do not turn screen on when you connect or disconnect a charger</string>
+    <string name="system_nolightuponcharges_summ">Keep the screen off when connecting or disconnecting a charger. To block wake-up, select System Framework in the LSPosed scope and reboot.</string>
     <string name="system_nolightuponheadset_title">No screen light up on headset connection</string>
     <string name="system_nolightuponheadset_summ">Do not turn screen on when you connect a headset</string>
     <string name="system_lstimeout_title">Screen off timeout on lock screen</string>

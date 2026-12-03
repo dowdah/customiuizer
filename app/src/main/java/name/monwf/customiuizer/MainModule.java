@@ -29,6 +29,7 @@ import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHookParam;
 import name.monwf.customiuizer.mods.utils.ModuleHelper;
 import name.monwf.customiuizer.mods.utils.ResourceHooks;
 import name.monwf.customiuizer.mods.utils.XposedHelpers;
+import name.monwf.customiuizer.utils.ChargingWakePolicy;
 import name.monwf.customiuizer.utils.PrefMap;
 
 import name.monwf.customiuizer.utils.Helpers;
@@ -93,6 +94,12 @@ public class MainModule extends XposedModule {
         if (Build.VERSION.SDK_INT != 36) return;
         ModuleHelper.currentPackageName = "android";
         initPrefs();
+        System.NoLightUpOnChargeHook(lpparam);
+        if (mPrefs.getBoolean(ChargingWakePolicy.LIMITED_FRAMEWORK)) {
+            watchPreferenceChange();
+            XposedHelpers.log("System framework scope limited to charging wake");
+            return;
+        }
         PackagePermissions.hook(lpparam);
         GlobalActions.setupGlobalActions(lpparam);
 
@@ -146,7 +153,6 @@ public class MainModule extends XposedModule {
         if (mPrefs.getBoolean("controls_fingerprintscreen")) Controls.FingerprintScreenOnHook(lpparam);
         if (mPrefs.getBoolean("various_disableapp")) Various.AppsDisableServiceHook(lpparam);
         if (mPrefs.getBoolean("system_disableanynotif")) System.DisableAnyNotificationBlockHook(lpparam);
-        if (mPrefs.getStringAsInt("system_nolightuponcharges", 1) == 2) System.NoLightUpOnChargeHook(lpparam);
         if (mPrefs.getStringAsInt("system_vibration", 1) > 1) System.SelectiveVibrationHook(lpparam);
         if (mPrefs.getStringAsInt("system_blocktoasts", 1) > 1) System.SelectiveToastsHook(lpparam);
         if (mPrefs.getStringAsInt("controls_fingerprintsuccess", 1) > 1) Controls.FingerprintHapticSuccessHook(lpparam);
@@ -355,7 +361,7 @@ public class MainModule extends XposedModule {
             if (mPrefs.getBoolean("system_statusbarcontrols")) SystemUI.StatusBarGesturesHook(lpparam);
             if (!standaloneNetSpeed && mPrefs.getInt("system_netspeedinterval", 4) != 4) SystemUI.NetSpeedIntervalHook(lpparam);
             if (!standaloneNetSpeed && mPrefs.getStringAsInt("system_detailednetspeed_style", 1) > 1) SystemUI.DetailedNetSpeedHook(lpparam);
-            if (mPrefs.getStringAsInt("system_detailednetspeed_style", 1) > 1
+            if (!standaloneNetSpeed && (mPrefs.getStringAsInt("system_detailednetspeed_style", 1) > 1
                 || mPrefs.getBoolean("system_netspeed_boldfont")
                 || mPrefs.getBoolean("system_netspeed_use_clock_style")
                 || mPrefs.getInt("system_netspeed_fontsize", 13) > 13
@@ -364,7 +370,7 @@ public class MainModule extends XposedModule {
                 || mPrefs.getInt("system_netspeed_rightmargin", 0) > 0
                 || mPrefs.getInt("system_netspeed_verticaloffset", 8) != 8
                 || mPrefs.getStringAsInt("system_detailednetspeed_align", 1) > 1
-            ) {
+            )) {
                 SystemUI.NetSpeedStyleHook(lpparam);
             }
             if (mPrefs.getBoolean("system_taptounlock")) System.TapToUnlockHook(lpparam);
@@ -483,7 +489,7 @@ public class MainModule extends XposedModule {
             if (mPrefs.getBoolean("system_notifimportance")) {
                 SystemUI.NotificationImportanceHook(lpparam);
             }
-            if (mPrefs.getStringAsInt("system_nolightuponcharges", 1) > 1) SystemUI.NoLightUpOnChargeHook(lpparam);
+            SystemUI.NoLightUpOnChargeHook(lpparam);
         }
 
         if (pkg.equals("com.miui.guardprovider")) {

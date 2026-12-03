@@ -13,6 +13,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.KeyguardManager;
 import android.app.Notification;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.WallpaperColors;
 import android.content.BroadcastReceiver;
@@ -20,6 +21,7 @@ import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.service.notification.NotificationListenerService.Ranking;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.res.Configuration;
@@ -97,6 +99,7 @@ import java.util.Comparator;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -118,6 +121,7 @@ import name.monwf.customiuizer.mods.utils.HookerClassHelper;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHook;
 import name.monwf.customiuizer.mods.utils.ModuleHelper;
 import name.monwf.customiuizer.mods.utils.ResourceHooks;
+import name.monwf.customiuizer.mods.utils.StatusBarNetworkSpeed;
 import name.monwf.customiuizer.mods.utils.StepCounterController;
 import name.monwf.customiuizer.mods.utils.XposedHelpers;
 import name.monwf.customiuizer.utils.BatteryIndicator;
@@ -170,7 +174,7 @@ public class SystemUI {
         Settings.System.putLong(mContext.getContentResolver(), Helpers.modulePkg + ".systemui_restart_time", java.lang.System.currentTimeMillis());
     }
 
-    private enum StatusBarMetric { BATTERY, TEMPERATURE, NETWORK, COMPACT }
+    private enum StatusBarMetric { BATTERY, TEMPERATURE, NETWORK }
     private static final Map<TextView, StatusBarMetric> telemetryViews = new WeakHashMap<>();
     private static WeakReference<TextView> telemetryClock = new WeakReference<>(null);
 
@@ -219,21 +223,9 @@ public class SystemUI {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, contents.getPaddingTop(), 0, contents.getPaddingBottom());
         parent.addView(row, new FrameLayout.LayoutParams(-2, -1, Gravity.RIGHT | Gravity.TOP));
-        if (network) addNetworkSpeedText(row);
-        if (battery) addTelemetryText(row, row.getChildCount(), true);
-        if (temperature) addTelemetryText(row, row.getChildCount(), false);
-        TextView compact = new TextView(bar.getContext());
-        compact.setTag("nuwa_compact_status_metrics");
-        compact.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
-        compact.setIncludeFontPadding(false);
-        compact.setMaxLines(2);
-        compact.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 7f);
-        compact.setAlpha(0f);
-        compact.setVisibility(View.GONE);
-        if (network && temperature) {
-            parent.addView(compact, new FrameLayout.LayoutParams(-2, -1, Gravity.RIGHT | Gravity.TOP));
-            telemetryViews.put(compact, StatusBarMetric.COMPACT);
-        }
+        TextView speedLabel = network ? addNetworkSpeedText(row) : null;
+        TextView batteryLabel = battery ? addTelemetryText(row, row.getChildCount(), true) : null;
+        TextView temperatureLabel = temperature ? addTelemetryText(row, row.getChildCount(), false) : null;
 
         int gap = (int) Helpers.dp2px(2);
         int minNativeWidth = (int) Helpers.dp2px(78);
@@ -268,11 +260,21 @@ public class SystemUI {
                     - origin[0] - gap;
             int available = right - start;
             boolean show = available > 0 && stockIcons.isShown();
-            boolean useCompact = show && compact.getWidth() > 0 && available < 0.8f * width;
-            row.setAlpha(show && !useCompact ? 1f : 0f);
-            compact.setAlpha(useCompact ? 1f : 0f);
-            positionRightMeter(row, right, available);
-            if (useCompact) positionRightMeter(compact, right, available);
+            row.setAlpha(show ? 1f : 0f);
+            int networkWidth = metricWidth(speedLabel);
+            int batteryWidth = metricWidth(batteryLabel);
+            int temperatureWidth = metricWidth(temperatureLabel);
+            int shownWidth = width;
+            if (networkWidth > 0) {
+                var fit = StatusBarNetworkSpeed.fit(available, networkWidth, batteryWidth, temperatureWidth);
+                setMetricVisible(batteryLabel, fit.showBattery(), 0);
+                setMetricVisible(temperatureLabel, fit.showTemperature(), fit.showBattery() ? 0 : -batteryWidth);
+                shownWidth = fit.width();
+            } else {
+                setMetricVisible(batteryLabel, true, 0);
+                setMetricVisible(temperatureLabel, true, 0);
+            }
+            positionRightMeter(row, right, available, shownWidth);
         };
         row.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override
@@ -291,11 +293,23 @@ public class SystemUI {
         });
     }
 
-    private static void positionRightMeter(View meter, int right, int available) {
-        int width = meter.getWidth();
+    private static int metricWidth(TextView label) {
+        return label == null || label.getVisibility() == View.GONE ? 0 : label.getWidth();
+    }
+
+    private static void setMetricVisible(TextView label, boolean visible, int offset) {
+        if (label == null) return;
+        label.setAlpha(visible ? 1f : 0f);
+        label.setImportantForAccessibility(visible ? View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                : View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        label.setTranslationX(offset);
+    }
+
+    private static void positionRightMeter(View meter, int right, int available, int width) {
+        if (width <= 0) return;
         meter.setPivotX(width);
         meter.setScaleX(Math.max(0f, Math.min(1f, available / (float) width)));
-        meter.setTranslationX(right - meter.getRight());
+        meter.setTranslationX(right - meter.getLeft() - width);
     }
 
     private static int firstVisibleStatusIcon(View icons, View battery, int rightEdge, int[] position) {
@@ -317,7 +331,7 @@ public class SystemUI {
         return first;
     }
 
-    private static void addNetworkSpeedText(LinearLayout row) {
+    private static TextView addNetworkSpeedText(LinearLayout row) {
         PrefMap<String, Object> prefs = MainModule.mPrefs;
         TextView label = new TextView(row.getContext());
         label.setTag("nuwa_network_speed");
@@ -325,7 +339,9 @@ public class SystemUI {
         label.setMaxLines(2);
         label.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
         label.setVisibility(View.GONE);
-        label.setTextSize(TypedValue.COMPLEX_UNIT_DIP, prefs.getInt("system_netspeed_fontsize", 13) * 0.5f);
+        float textSize = prefs.getInt("system_netspeed_fontsize", 13) * 0.5f;
+        label.setAutoSizeTextTypeUniformWithConfiguration(
+                (int) Helpers.dp2px(4), (int) Helpers.dp2px(textSize), 1, TypedValue.COMPLEX_UNIT_PX);
         if (prefs.getBoolean("system_netspeed_boldfont")) label.setTypeface(Typeface.DEFAULT_BOLD);
         int start = (int) Helpers.dp2px(prefs.getInt("system_netspeed_leftmargin", 0) * 0.5f + 2f);
         int end = (int) Helpers.dp2px(prefs.getInt("system_netspeed_rightmargin", 0) * 0.5f + 2f);
@@ -343,6 +359,7 @@ public class SystemUI {
         int width = fixedWidth > 10 ? (int) Helpers.dp2px(fixedWidth) : -2;
         row.addView(label, new LinearLayout.LayoutParams(width, -1));
         telemetryViews.put(label, StatusBarMetric.NETWORK);
+        return label;
     }
 
     private static void startTelemetryPolling(Context context, PrefMap<String, Object> prefs,
@@ -426,20 +443,11 @@ public class SystemUI {
     }
 
     private static String formatNetworkSpeed(Context context, PrefMap<String, Object> prefs, long down, long up) {
-        long threshold = prefs.getBoolean("system_detailednetspeed_low")
-                ? prefs.getInt("system_detailednetspeed_lowlevel", 1) * 1024L : 0L;
-        int style = prefs.getStringAsInt("system_detailednetspeed_style", 1);
-        if (style != 2) {
-            long displayed = style == 3 ? down : up + down;
-            return displayed < threshold ? "" : humanReadableByteCount(context, displayed);
-        }
-        int icons = prefs.getStringAsInt("system_detailednetspeed_icon", 2);
-        String upSuffix = icons == 2 ? (up < threshold ? "△" : "▲") : icons == 3 ? (up < threshold ? " ☖" : " ☗") : "";
-        String downSuffix = icons == 2 ? (down < threshold ? "▽" : "▼") : icons == 3 ? (down < threshold ? " ⛉" : " ⛊") : "";
-        String send = up < threshold ? "" : humanReadableByteCount(context, up) + upSuffix;
-        String receive = down < threshold ? "" : humanReadableByteCount(context, down) + downSuffix;
-        if (send.isEmpty()) return receive;
-        return receive.isEmpty() ? send : send + "\n" + receive;
+        return StatusBarNetworkSpeed.format(prefs.getStringAsInt("system_detailednetspeed_style", 1),
+                prefs.getStringAsInt("system_detailednetspeed_icon", 2),
+                prefs.getBoolean("system_detailednetspeed_low"),
+                prefs.getInt("system_detailednetspeed_lowlevel", 1) * 1024L,
+                down, up, rate -> humanReadableByteCount(context, rate));
     }
 
     private static boolean isKeyguardLocked(KeyguardManager keyguard) {
@@ -464,25 +472,20 @@ public class SystemUI {
                 case BATTERY -> batteryInfo;
                 case TEMPERATURE -> deviceTemp;
                 case NETWORK -> networkSpeed;
-                case COMPACT -> compactRightMetrics(networkSpeed, deviceTemp);
             };
             if (!TextUtils.equals(text, view.getText())) view.setText(text);
             if (clock != null) {
                 view.setTextColor(clock.getCurrentTextColor());
                 if (entry.getValue() == StatusBarMetric.NETWORK
                         && MainModule.mPrefs.getBoolean("system_netspeed_use_clock_style")) {
-                    view.setTypeface(clock.getTypeface());
+                    boolean bold = MainModule.mPrefs.getBoolean("system_netspeed_boldfont");
+                    Typeface clockFont = clock.getTypeface();
+                    if (clockFont != null) view.setTypeface(bold
+                            ? Typeface.create(clockFont, clockFont.getStyle() | Typeface.BOLD) : clockFont);
                 }
             }
             view.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
         }
-    }
-
-    private static String compactRightMetrics(String network, String temperature) {
-        String speed = network.replace('\n', ' ');
-        String heat = temperature.replace('\n', ' ').replace('℃', '°');
-        if (speed.isEmpty()) return heat;
-        return heat.isEmpty() ? speed : speed + "\n" + heat;
     }
 
     private static String formatStatusBarBattery(BatteryTelemetry battery, PrefMap<String, Object> prefs) {
@@ -551,7 +554,7 @@ public class SystemUI {
         return (TextView) XposedHelpers.getObjectField(iconView, "mNetworkSpeedNumberText");
     }
 
-    private static void addTelemetryText(LinearLayout group, int index, boolean battery) {
+    private static TextView addTelemetryText(LinearLayout group, int index, boolean battery) {
         Context context = group.getContext();
         TextView iconTextView = new TextView(context);
         int styleId = context.getResources().getIdentifier("TextAppearance.StatusBar.Clock", "style", "com.android.systemui");
@@ -608,6 +611,7 @@ public class SystemUI {
         }
         group.addView(iconTextView, index);
         telemetryViews.put(iconTextView, battery ? StatusBarMetric.BATTERY : StatusBarMetric.TEMPERATURE);
+        return iconTextView;
     }
 
     public static void AddCustomTileHook(PackageReadyParam lpparam) {
@@ -4182,45 +4186,89 @@ public class SystemUI {
     }
 
     public static void NotificationImportanceHook(PackageReadyParam lpparam) {
-        ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.notification.MiuiNotificationListener", lpparam.getClassLoader(), "onSilentStatusBarIconsVisibilityChanged", boolean.class, new MethodHook() {
+        ClassLoader loader = lpparam.getClassLoader();
+        String filterClass = "com.android.systemui.statusbar.notification.icon.domain.interactor."
+                + "NotificationIconsInteractor$filteredNotifSet$1";
+        NotificationIconImportance importance = new NotificationIconImportance();
+        boolean modern = ModuleHelper.findAndHookMethodSilently(filterClass, loader, "invokeSuspend", Object.class, new MethodHook() {
+            @Override
+            protected void after(MethodHookParam param) {
+                Set<String> minimumKeys = importance.minimumKeys;
+                if (minimumKeys.isEmpty()) return;
+                if (!(param.getResult() instanceof Set<?> notifications) || notifications.isEmpty()) return;
+                Object filter = param.getThisObject();
+                // These are the flags used by StatusBarNotificationIconsInteractor on this ROM.
+                if (XposedHelpers.getBooleanField(filter, "$showLowPriority")
+                        || XposedHelpers.getBooleanField(filter, "$showAmbient")
+                        || !XposedHelpers.getBooleanField(filter, "$forceShowHeadsUp")) return;
+                Set<Object> visible = new LinkedHashSet<>(notifications);
+                if (visible.removeIf(model -> NotificationIconImportance.isMinimum(model, minimumKeys))) {
+                    param.setResult(visible);
+                }
+            }
+        });
+        if (!modern && !ModuleHelper.findAndHookMethodSilently(filterClass + "$1", loader,
+                "invoke", Object.class, new MethodHook() {
+            @Override
+            protected void after(MethodHookParam param) {
+                if (Boolean.TRUE.equals(param.getResult())
+                        && !XposedHelpers.getBooleanField(param.getThisObject(), "$showLowPriority")
+                        && NotificationIconImportance.isMinimum(param.getArgs()[0], importance.minimumKeys)) {
+                    param.setResult(false);
+                }
+            }
+        })) {
+            XposedHelpers.log("Notification importance: no supported status bar filter, using system behavior");
+            return;
+        }
+
+        if (!ModuleHelper.findAndHookMethodSilently("com.android.systemui.statusbar.notification.collection.NotifCollection",
+                loader, "dispatchEventsAndRebuildList", String.class, new MethodHook() {
+            @Override
+            protected void before(MethodHookParam param) {
+                Object entries = ModuleHelper.getObjectFieldSilently(param.getThisObject(), "mReadOnlyNotificationSet");
+                if (entries instanceof Collection<?> notifications) importance.captureRanking(notifications);
+            }
+        })) {
+            XposedHelpers.log("Notification importance: no supported ranking source, using system behavior");
+            return;
+        }
+        ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.notification.MiuiNotificationListener", loader, "onSilentStatusBarIconsVisibilityChanged", boolean.class, new MethodHook() {
             @Override
             protected void before(MethodHookParam param) throws Throwable {
                 param.getArgs()[0] = true;
             }
         });
-        ModuleHelper.hookAllConstructors("com.android.systemui.statusbar.notification.icon.domain.interactor.StatusBarNotificationIconsInteractor", lpparam.getClassLoader(), new MethodHook() {
+        ModuleHelper.hookAllConstructors("com.android.systemui.statusbar.notification.icon.domain.interactor.StatusBarNotificationIconsInteractor", loader, new MethodHook() {
             @Override
             protected void before(MethodHookParam param) throws Throwable {
-                Class<?> StateFlowKtClass = findClass("kotlinx.coroutines.flow.StateFlowKt", lpparam.getClassLoader());
+                Class<?> StateFlowKtClass = findClass("kotlinx.coroutines.flow.StateFlowKt", loader);
                 Object stateFlow = XposedHelpers.callStaticMethod(StateFlowKtClass, "MutableStateFlow", Boolean.FALSE);
                 XposedHelpers.setObjectField(param.getArgs()[2], "showSilentStatusIcons", stateFlow);
             }
         });
-        XposedHelpers.findAndHookMethod("com.android.systemui.statusbar.notification.icon.domain.interactor.NotificationIconsInteractor$filteredNotifSet$1$1", lpparam.getClassLoader(), "invoke", Object.class, new MethodHook() {
-            Object notifCollection = null;
-            @Override
-            protected void after(MethodHookParam param) throws Throwable {
-                boolean showLowPriority = XposedHelpers.getBooleanField(param.getThisObject(), "$showLowPriority");
-                if (showLowPriority) return;
-                boolean result = ((Boolean)param.getResult()).booleanValue();
-                if (!result) return;
-                if (notifCollection == null) {
-                    Object dismissHelper = ModuleHelper.getDepInstance(lpparam.getClassLoader(), "com.android.systemui.statusbar.policy.DismissNotificationHelper");
-                    notifCollection = XposedHelpers.getObjectField(dismissHelper, "notifCollection");
+        XposedHelpers.log("Notification importance: status bar filter installed (" + (modern ? "list" : "predicate") + ")");
+    }
+
+    private static final class NotificationIconImportance {
+        private volatile Set<String> minimumKeys = Set.of();
+
+        void captureRanking(Collection<?> entries) {
+            // The collection is main-thread-owned. Publish a detached snapshot for the icon flow.
+            Set<String> keys = new HashSet<>();
+            for (Object entry : entries) {
+                if (ModuleHelper.getObjectFieldSilently(entry, "mRanking") instanceof Ranking ranking
+                        && ranking.getImportance() <= NotificationManager.IMPORTANCE_MIN) {
+                    keys.add(ranking.getKey());
                 }
-                String notifyKey = (String) XposedHelpers.getObjectField(param.getArgs()[0], "key");
-                Object notifyEntry = XposedHelpers.callMethod(notifCollection, "getEntry", notifyKey);
-                if (notifyEntry == null) {
-                    return;
-                }
-                Object mRanking = XposedHelpers.getObjectField(notifyEntry, "mRanking");
-                int importance = (int) XposedHelpers.callMethod(mRanking, "getImportance");
-                if (importance > 1) {
-                    return;
-                }
-                param.setResult(Boolean.FALSE);
             }
-        });
+            minimumKeys = keys;
+        }
+
+        static boolean isMinimum(Object model, Set<String> minimumKeys) {
+            return model != null && !minimumKeys.isEmpty()
+                    && minimumKeys.contains(ModuleHelper.getObjectFieldSilently(model, "key"));
+        }
     }
 
     public static void RemovePackageNotificationsLimitHook(PackageReadyParam lpparam) {
@@ -4425,7 +4473,15 @@ public class SystemUI {
         });
     }
     public static void NoLightUpOnChargeHook(PackageReadyParam lpparam) {
-        ModuleHelper.findAndHookMethod("com.miui.charge.MiuiChargeController", lpparam.getClassLoader(), "shouldShowChargeAnim", HookerClassHelper.returnConstant(false));
+        ModuleHelper.findAndHookMethod("com.miui.charge.MiuiChargeController", lpparam.getClassLoader(),
+                "shouldShowChargeAnim", new MethodHook() {
+            @Override
+            protected void before(MethodHookParam param) {
+                if (MainModule.mPrefs.getStringAsInt("system_nolightuponcharges", 1) > 1) {
+                    param.returnAndSkip(false);
+                }
+            }
+        });
     }
     public static void HidePrivacyIndicatorHook(PackageReadyParam lpparam) {
         ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.privacy.MiuiPrivacyControllerImpl", lpparam.getClassLoader(), "setStatus", int.class, String.class, Bundle.class, new MethodHook() {

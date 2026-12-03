@@ -2,6 +2,7 @@ package name.monwf.customiuizer.utils;
 
 import android.content.SharedPreferences;
 
+import androidx.annotation.Keep;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 
@@ -13,7 +14,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
+import io.github.libxposed.service.FreshRemotePreferences;
 import io.github.libxposed.service.XposedService;
 import io.github.libxposed.service.XposedServiceHelper;
 
@@ -28,6 +31,7 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
     private final MutableLiveData<Status> status = new MutableLiveData<>(Status.DISCONNECTED);
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
     private final Set<String> unacknowledged = new HashSet<>();
+    @Keep // Android keeps only a weak reference; the release shrinker must retain the owner field.
     private final SharedPreferences.OnSharedPreferenceChangeListener listener =
             (preferences, key) -> {
                 if (key == null || isFeatureKey(key)) worker.execute(() -> schedule(BATCH_DELAY_MS));
@@ -80,33 +84,55 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
 
     private void reconcile() {
         try {
-            SharedPreferences remote = service.getRemotePreferences(GROUP);
-            Map<String, ?> desired = local.getAll();
-            Map<String, ?> current = remote.getAll();
-            Set<String> changed = differences(desired, current);
-            changed.addAll(unacknowledged);
-            unacknowledged.addAll(changed);
-            if (!changed.isEmpty()) {
-                SharedPreferences.Editor editor = remote.edit();
-                for (String key : changed) {
-                    Object value = desired.get(key);
-                    if (value == null) editor.remove(key);
-                    else put(editor, key, value);
-                }
-                // API 101 updates its local cache before committing to the service.
-                // Keep every unacknowledged key until the Binder commit returns successfully.
-                if (!editor.commit()) throw new IllegalStateException("LSPosed rejected preference write");
-                if (!differences(desired, remote.getAll()).isEmpty()) {
-                    throw new IllegalStateException("LSPosed preference cache differs after commit");
-                }
+            updateChargingScopeMode();
+            if (reconcileOnce(local::getAll, () -> FreshRemotePreferences.open(service, GROUP), unacknowledged)) {
+                status.postValue(Status.SYNCED);
+            } else {
+                schedule(BATCH_DELAY_MS);
             }
-            unacknowledged.clear();
-            status.postValue(Status.SYNCED);
         } catch (RuntimeException e) {
             AppHelper.log("PreferenceSync", e.getClass().getSimpleName() + ": " + e.getMessage());
             status.postValue(Status.RETRYING);
             pending = worker.schedule(this::reconcile, RETRY_DELAY_MS, TimeUnit.MILLISECONDS);
         }
+    }
+
+    private void updateChargingScopeMode() {
+        boolean noWake = ChargingWakePolicy.NO_WAKE.equals(
+                local.getString(ChargingWakePolicy.MODE, ChargingWakePolicy.DEFAULT));
+        boolean limited = local.getBoolean(ChargingWakePolicy.LIMITED_FRAMEWORK, false);
+        if (noWake == limited || ChargingWakePolicy.hasFrameworkScope(service.getScope())) return;
+        // Establish the limited mode before a user grants new framework access.
+        SharedPreferences.Editor editor = local.edit();
+        if (noWake) editor.putBoolean(ChargingWakePolicy.LIMITED_FRAMEWORK, true);
+        else editor.remove(ChargingWakePolicy.LIMITED_FRAMEWORK);
+        editor.apply();
+    }
+
+    static boolean reconcileOnce(Supplier<Map<String, ?>> local, Supplier<SharedPreferences> openRemote,
+                                 Set<String> unacknowledged) {
+        Map<String, ?> desired = local.get();
+        SharedPreferences remote = openRemote.get();
+        Map<String, ?> confirmed = remote.getAll();
+        Set<String> changed = differences(desired, confirmed);
+        unacknowledged.addAll(changed);
+        if (!changed.isEmpty()) {
+            SharedPreferences.Editor editor = remote.edit();
+            for (String key : changed) {
+                Object value = desired.get(key);
+                if (value == null) editor.remove(key);
+                else put(editor, key, value);
+            }
+            if (!editor.commit()) throw new IllegalStateException("LSPosed rejected preference write");
+            confirmed = openRemote.get().getAll();
+            if (!differences(desired, confirmed).isEmpty()) {
+                throw new IllegalStateException("LSPosed readback differs after commit");
+            }
+        }
+        // A fresh Binder snapshot also acknowledges a previous commit whose reply was lost.
+        unacknowledged.clear();
+        unacknowledged.addAll(differences(local.get(), confirmed));
+        return unacknowledged.isEmpty();
     }
 
     static Set<String> differences(Map<String, ?> desired, Map<String, ?> current) {

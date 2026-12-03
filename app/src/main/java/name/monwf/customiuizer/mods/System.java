@@ -15,6 +15,7 @@ import android.app.AlarmManager;
 import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.WallpaperColors;
 import android.app.WallpaperManager;
@@ -95,7 +96,6 @@ import java.io.File;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
-import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.text.SimpleDateFormat;
@@ -113,6 +113,7 @@ import java.util.Set;
 import java.util.TimeZone;
 import java.util.Timer;
 import java.util.TimerTask;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import io.github.libxposed.api.XposedInterface;
@@ -125,6 +126,7 @@ import miui.process.ProcessManager;
 import name.monwf.customiuizer.MainModule;
 import name.monwf.customiuizer.R;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper;
+import name.monwf.customiuizer.mods.utils.AlarmIconTiming;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHook;
 import name.monwf.customiuizer.mods.utils.ModuleHelper;
 import name.monwf.customiuizer.mods.utils.ResourceConstants;
@@ -132,6 +134,7 @@ import name.monwf.customiuizer.mods.utils.ResourceHooks;
 import name.monwf.customiuizer.mods.utils.WeatherDataController;
 import name.monwf.customiuizer.mods.utils.XposedHelpers;
 import name.monwf.customiuizer.utils.AudioVisualizer;
+import name.monwf.customiuizer.utils.ChargingWakePolicy;
 import name.monwf.customiuizer.utils.Helpers;
 import name.monwf.customiuizer.utils.Helpers.MimeType;
 
@@ -179,17 +182,23 @@ public class System {
         });
     }
     public static void NoLightUpOnChargeHook(SystemServerStartingParam lpparam) {
-        ModuleHelper.hookAllMethods("com.android.server.power.PowerManagerService", lpparam.getClassLoader(), "wakePowerGroupLocked", new MethodHook() {
+        var mode = new AtomicReference<>(
+                MainModule.mPrefs.getString(ChargingWakePolicy.MODE, ChargingWakePolicy.DEFAULT));
+        ModuleHelper.observePreferenceChange(key -> {
+            if (ChargingWakePolicy.MODE.equals(key)) {
+                mode.set(MainModule.mPrefs.getString(ChargingWakePolicy.MODE, ChargingWakePolicy.DEFAULT));
+            }
+        });
+        ModuleHelper.findAndHookMethod("com.android.server.power.PowerManagerService", lpparam.getClassLoader(),
+                "wakePowerGroupLocked", "com.android.server.power.PowerGroup", long.class, int.class,
+                String.class, int.class, String.class, int.class, new MethodHook() {
             @Override
-            protected void before(final MethodHookParam param) throws Throwable {
-                String reason = (String)param.getArgs()[3];
-                if (reason == null) return;
-                if (
-                    reason.startsWith("android.server.power:PLUGGED")
-                    || reason.equals("com.android.systemui:RAPID_CHARGE")
-                    || reason.equals("com.android.systemui:WIRELESS_CHARGE")
-                    || reason.equals("com.android.systemui:WIRELESS_RAPID_CHARGE")
-                ) param.returnAndSkip(null);
+            protected void before(MethodHookParam param) {
+                String reason = (String) param.getArgs()[3];
+                if (ChargingWakePolicy.blocksWake(mode.get(), reason)) {
+                    XposedHelpers.log("Charging wake blocked: " + reason);
+                    param.returnAndSkip(null);
+                }
             }
         });
     }
@@ -2376,73 +2385,42 @@ public class System {
         }
     }
 
-    private static boolean lastState = false;
-    private static long mNextAlarmTime = 0L;
-    private static void updateAlarmVisibility(Object thisObject) {
-        try {
-            Object mIconController = XposedHelpers.getObjectField(thisObject, "mIconController");
-            if (!lastState) {
-                XposedHelpers.callMethod(mIconController, "setIconVisibility", "alarm_clock", false);
-                return;
-            }
-
-            Context mContext = (Context)XposedHelpers.getObjectField(thisObject, "mContext");
-            long nowTime = java.lang.System.currentTimeMillis();
-            long nextTime = mNextAlarmTime;
-            if (nextTime == 0) {
-                nextTime = ModuleHelper.getNextMIUIAlarmTime(mContext);
-            }
-            if (nextTime == 0) nextTime = Helpers.getNextStockAlarmTime(mContext);
-
-            long diffMSec = nextTime - nowTime;
-            if (diffMSec < 0) diffMSec += 7 * 24 * 60 *60 * 1000;
-            float diffHours = (diffMSec - 59 * 1000) / (1000f * 60f * 60f);
-            boolean vis = diffHours <= MainModule.mPrefs.getInt("system_statusbaricons_alarmn", 0);
-            XposedHelpers.callMethod(mIconController, "setIconVisibility", "alarm_clock", vis);
-        } catch (Throwable t) {
-            XposedHelpers.log(t);
-        }
-    }
-
     public static void HideIconsSelectiveAlarmHook(PackageReadyParam lpparam) {
-        ModuleHelper.hookAllConstructors("com.android.systemui.statusbar.phone.MiuiPhoneStatusBarPolicy", lpparam.getClassLoader(), new MethodHook() {
+        String controllerClass = "com.android.systemui.statusbar.phone.ui.StatusBarIconControllerImpl";
+        ClassLoader loader = lpparam.getClassLoader();
+        ModuleHelper.findAndHookMethod(controllerClass, loader, "setIconVisibility", String.class, boolean.class,
+                new MethodHook() {
             @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                final Object thisObject = param.getThisObject();
-                Context mContext = (Context)XposedHelpers.getObjectField(param.getThisObject(), "mContext");
+            protected void before(MethodHookParam param) {
+                if (!"alarm_clock".equals(param.getArgs()[0]) || !(boolean) param.getArgs()[1]) return;
+                int hours = MainModule.mPrefs.getInt("system_statusbaricons_alarmn", 0);
+                if (MainModule.mPrefs.getBoolean("system_statusbaricons_alarm")) {
+                    param.getArgs()[1] = false;
+                } else if (hours > 0) {
+                    Context context = (Context) XposedHelpers.getObjectField(param.getThisObject(), "mContext");
+                    param.getArgs()[1] = AlarmIconTiming.withinWindow(java.lang.System.currentTimeMillis(), hours,
+                            ModuleHelper.getNextMIUIAlarmTime(context), Helpers.getNextStockAlarmTime(context));
+                }
+            }
+        });
+        ModuleHelper.hookAllConstructors(controllerClass, loader, new MethodHook() {
+            @Override
+            protected void after(MethodHookParam param) {
+                Object controller = param.getThisObject();
+                Context context = (Context) XposedHelpers.getObjectField(controller, "mContext");
                 IntentFilter filter = new IntentFilter();
-                filter.addAction("android.intent.action.TIME_TICK");
-                filter.addAction("android.intent.action.TIME_SET");
-                filter.addAction("android.intent.action.TIMEZONE_CHANGED");
-                filter.addAction("android.intent.action.LOCALE_CHANGED");
-                mContext.registerReceiver(new BroadcastReceiver() {
+                filter.addAction(Intent.ACTION_TIME_TICK);
+                filter.addAction(Intent.ACTION_TIME_CHANGED);
+                filter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+                filter.addAction(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED);
+                context.registerReceiver(new BroadcastReceiver() {
                     @Override
                     public void onReceive(Context context, Intent intent) {
-                        updateAlarmVisibility(thisObject);
-                    }
-                }, filter);
-
-                Object mNextAlarmCallback = XposedHelpers.getObjectField(thisObject, "mNextAlarmCallback");
-                ModuleHelper.findAndHookMethod(mNextAlarmCallback.getClass(), "onAlarmChanged", boolean.class, new MethodHook() {
-                    @Override
-                    protected void before(final MethodHookParam param) throws Throwable {
-                        lastState = (boolean) param.getArgs()[0];
-                        mNextAlarmTime = ModuleHelper.getNextMIUIAlarmTime(mContext);
-                        updateAlarmVisibility(thisObject);
-                        param.returnAndSkip(null);
-                    }
-                });
-                ModuleHelper.findAndHookMethod(mNextAlarmCallback.getClass(), "onNextAlarmChanged", AlarmManager.AlarmClockInfo.class, new MethodHook() {
-                    @Override
-                    protected void before(final MethodHookParam param) throws Throwable {
-                        if (param.getArgs()[0] == null) {
-                            lastState = false;
+                        if (MainModule.mPrefs.getInt("system_statusbaricons_alarmn", 0) > 0) {
+                            ModuleHelper.callMethodSilently(controller, "setIconVisibility", "alarm_clock", true);
                         }
-                        mNextAlarmTime = ModuleHelper.getNextMIUIAlarmTime(mContext);
-                        updateAlarmVisibility(thisObject);
-                        param.returnAndSkip(null);
                     }
-                });
+                }, filter, Context.RECEIVER_NOT_EXPORTED);
             }
         });
     }
@@ -2516,45 +2494,49 @@ public class System {
                 }
             }
         });
-        ModuleHelper.findAndHookMethod("com.android.settings.notification.ChannelNotificationSettings", lpparam.getClassLoader(), "setupChannelDefaultPrefs", new MethodHook() {
+        ClassLoader loader = lpparam.getClassLoader();
+        MethodHook setupImportance = new MethodHook() {
             @Override
             protected void after(final MethodHookParam param) throws Throwable {
-                Object pref = XposedHelpers.callMethod(param.getThisObject(), "findPreference", "importance");
-                XposedHelpers.setObjectField(param.getThisObject(), "mImportance", pref);
-                int mBackupImportance = (int)XposedHelpers.getObjectField(param.getThisObject(), "mBackupImportance");
-                if (mBackupImportance > 0) {
-                    int index = (int)XposedHelpers.callMethod(pref, "findSpinnerIndexOfValue", String.valueOf(mBackupImportance));
-                    if (index > -1) {
-                        XposedHelpers.callMethod(pref, "setValueIndex", index);
+                Object settings = param.getThisObject();
+                Object pref = XposedHelpers.callMethod(settings, "findPreference", "importance");
+                Class<?> listenerType = findClassIfExists("androidx.preference.Preference$OnPreferenceChangeListener", loader);
+                if (pref == null || listenerType == null) return;
+
+                XposedHelpers.setObjectField(settings, "mImportance", pref);
+                int backup = XposedHelpers.getIntField(settings, "mBackupImportance");
+                int index = (int) XposedHelpers.callMethod(pref, "findSpinnerIndexOfValue", String.valueOf(backup));
+                if (index >= 0) XposedHelpers.callMethod(pref, "setValueIndex", index);
+
+                Object listener = Proxy.newProxyInstance(loader, new Class<?>[]{listenerType}, (proxy, method, args) -> {
+                    if (!"onPreferenceChange".equals(method.getName())) return null;
+                    if (!(args[1] instanceof String value)) return false;
+                    int selected = Integer.parseInt(value);
+                    if (selected < NotificationManager.IMPORTANCE_MIN || selected > NotificationManager.IMPORTANCE_HIGH) {
+                        return false;
                     }
-                    Class<?> ImportanceListener = findClassIfExists("androidx.preference.Preference$OnPreferenceChangeListener", lpparam.getClassLoader());
-                    InvocationHandler handler = new InvocationHandler() {
-                        @Override
-                        public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
-                            if (method.getName().equals("onPreferenceChange")) {
-                                int mBackupImportance = Integer.parseInt((String) args[1]);
-                                XposedHelpers.setObjectField(param.getThisObject(), "mBackupImportance", mBackupImportance);
-                                NotificationChannel mChannel = (NotificationChannel) XposedHelpers.getObjectField(param.getThisObject(), "mChannel");
-                                mChannel.setImportance(mBackupImportance);
-                                XposedHelpers.callMethod(mChannel, "lockFields", 4);
-                                Object mBackend = XposedHelpers.getObjectField(param.getThisObject(), "mBackend");
-                                String mPkg = (String) XposedHelpers.getObjectField(param.getThisObject(), "mPkg");
-                                int mUid = (int) XposedHelpers.getObjectField(param.getThisObject(), "mUid");
-                                XposedHelpers.callMethod(mBackend, "updateChannel", mPkg, mUid, mChannel);
-                                XposedHelpers.callMethod(param.getThisObject(), "updateDependents", false);
-                            }
-                            return true;
-                        }
-                    };
-                    Object mImportanceListener = Proxy.newProxyInstance(
-                        lpparam.getClassLoader(),
-                        new Class[] { ImportanceListener },
-                        handler
-                    );
-                    XposedHelpers.callMethod(pref, "setOnPreferenceChangeListener", mImportanceListener);
-                }
+                    NotificationChannel channel = (NotificationChannel) XposedHelpers.getObjectField(settings, "mChannel");
+                    if (channel == null || Boolean.TRUE.equals(XposedHelpers.callMethod(settings, "isChannelBlocked", channel))
+                            || !Boolean.TRUE.equals(XposedHelpers.callMethod(settings, "isChannelConfigurable", channel))) {
+                        return false;
+                    }
+                    XposedHelpers.setObjectField(settings, "mBackupImportance", selected);
+                    channel.setImportance(selected);
+                    XposedHelpers.callMethod(channel, "lockFields", 4);
+                    Object backend = XposedHelpers.getObjectField(settings, "mBackend");
+                    String pkg = (String) XposedHelpers.getObjectField(settings, "mPkg");
+                    int uid = XposedHelpers.getIntField(settings, "mUid");
+                    XposedHelpers.callMethod(backend, "updateChannel", pkg, uid, channel);
+                    XposedHelpers.callMethod(settings, "updateDependents", false);
+                    return true;
+                });
+                XposedHelpers.callMethod(pref, "setOnPreferenceChangeListener", listener);
             }
-        });
+        };
+        ModuleHelper.findAndHookMethodSilently("com.android.settings.notification.app.ChannelNotificationSettings",
+                loader, "setupChannelDefaultPrefs", setupImportance);
+        ModuleHelper.findAndHookMethodSilently("com.android.settings.notification.ChannelNotificationSettings",
+                loader, "setupChannelDefaultPrefs", setupImportance);
     }
 
     public static void HideProximityWarningHook(SystemServerStartingParam lpparam) {
