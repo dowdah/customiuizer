@@ -932,67 +932,86 @@ public class Various {
 	}
 
 	public static void AppInfoDuringMiuiInstallHook(PackageReadyParam lpparam) {
-		Class<?> AppInfoViewObjectClass = findClassIfExists("com.miui.packageInstaller.ui.listcomponets.AppInfoViewObject", lpparam.getClassLoader());
-		if (AppInfoViewObjectClass != null) {
-			Class<?> ViewHolderClass = findClassIfExists("com.miui.packageInstaller.ui.listcomponets.AppInfoViewObject$ViewHolder", lpparam.getClassLoader());
-			Method[] methods = XposedHelpers.findMethodsByExactParameters(AppInfoViewObjectClass, void.class, ViewHolderClass);
-			if (methods.length == 0) {
-				XposedHelpers.log("AppInfoDuringMiuiInstallHook", "Cannot find appropriate method");
-				return;
+		ClassLoader loader = lpparam.getClassLoader();
+		String components = "com.miui.packageInstaller.ui.listcomponets.";
+		Class<?> legacy = findClassIfExists(components + "AppInfoViewObject", loader);
+		Class<?> holder = findClassIfExists(components + "AppInfoViewObject$ViewHolder", loader);
+		Class<?> apkInfo = findClassIfExists("com.miui.packageInstaller.model.ApkInfo", loader);
+		if (legacy == null || holder == null || apkInfo == null) return;
+
+		Class<?> modern = findClassIfExists(components + "g", loader);
+		Method versionView = XposedHelpers.findMethodExactIfExists(holder, "getTvAppVersion");
+		Field modernHolder = modern == null ? null : findDeclaredFieldOfType(modern, holder);
+		Field modernInfo = modern == null ? null : findDeclaredFieldOfType(modern, apkInfo);
+		if (versionView != null && modernHolder != null && modernInfo != null) {
+			// The new preview writes the version label from three separate display paths.
+			boolean hooked = false;
+			for (String binding : new String[]{"E", "F", "G"}) {
+				Method method = XposedHelpers.findMethodExactIfExists(modern, binding);
+				if (method == null || method.getReturnType() != void.class) continue;
+				hooked |= ModuleHelper.hookMethod(method, new MethodHook() {
+					@Override
+					protected void after(MethodHookParam param) throws Throwable {
+						Object row = param.getThisObject();
+						renderInstallerMetadata(modernHolder.get(row), modernInfo.get(row), versionView);
+					}
+				}) != null;
 			}
-			Class<?> ApkInfoClass = findClassIfExists("com.miui.packageInstaller.model.ApkInfo", lpparam.getClassLoader());
-
-			Field[] fields = AppInfoViewObjectClass.getDeclaredFields();
-			String apkInfoFieldName = null;
-			for (Field field: fields)
-				if (ApkInfoClass.isAssignableFrom(field.getType())) {
-					apkInfoFieldName = field.getName();
-					break;
-				}
-			if (apkInfoFieldName == null) return;
-			String finalApkInfoFieldName = apkInfoFieldName;
-			ModuleHelper.hookMethod(methods[0], new MethodHook() {
-				@Override
-				protected void after(final MethodHookParam param) throws Throwable {
-					Object viewHolder = param.getArgs()[0];
-					if (viewHolder == null) return;
-					TextView tvAppVersion = (TextView) XposedHelpers.callMethod(viewHolder, "getTvDes");
-					TextView tvAppSize = (TextView) XposedHelpers.callMethod(viewHolder, "getAppSize");
-					TextView tvAppName = (TextView) XposedHelpers.callMethod(viewHolder, "getTvAppName");
-					if (tvAppVersion == null) return;
-
-					ViewGroup.MarginLayoutParams appNameLp = (ViewGroup.MarginLayoutParams) tvAppName.getLayoutParams();
-					appNameLp.topMargin = 0;
-					tvAppName.setLayoutParams(appNameLp);
-
-					Object apkInfo = XposedHelpers.getObjectField(param.getThisObject(), finalApkInfoFieldName);
-					ApplicationInfo mAppInfo = (ApplicationInfo) XposedHelpers.callMethod(apkInfo, "getInstalledPackageInfo");
-					PackageInfo mPkgInfo = (PackageInfo) XposedHelpers.callMethod(apkInfo, "getPackageInfo");
-					Resources modRes = ModuleHelper.getModuleRes(tvAppVersion.getContext());
-					SpannableStringBuilder builder = new SpannableStringBuilder();
-					builder.append(modRes.getString(R.string.various_installappinfo_vername)).append(": ");
-					if (mAppInfo != null) builder.append((String)XposedHelpers.callMethod(apkInfo, "getInstalledVersionName")).append(" ➟ ");
-					builder.append(mPkgInfo.versionName).append("\n");
-					builder.append(tvAppSize.getText()).append("\n");
-					builder.append(modRes.getString(R.string.various_installappinfo_vercode)).append(": ");
-					if (mAppInfo != null) builder.append(String.valueOf(XposedHelpers.callMethod(apkInfo, "getInstalledVersionCode"))).append(" ➟ ");
-					builder.append(String.valueOf(mPkgInfo.getLongVersionCode())).append("\n");
-					builder.append(modRes.getString(R.string.various_installappinfo_sdk)).append(": ");
-					if (mAppInfo != null) builder.append(String.valueOf(mAppInfo.minSdkVersion)).append("-").append(String.valueOf(mAppInfo.targetSdkVersion)).append(" ➟ ");
-					builder.append(String.valueOf(mPkgInfo.applicationInfo.minSdkVersion)).append("-").append(String.valueOf(mPkgInfo.applicationInfo.targetSdkVersion));
-
-					tvAppVersion.setText(builder);
-					tvAppVersion.setSingleLine(false);
-					tvAppVersion.setMaxLines(10);
-					LinearLayout layout = (LinearLayout) tvAppVersion.getParent();
-					ViewGroup.MarginLayoutParams versionSizeLp = (ViewGroup.MarginLayoutParams) layout.getLayoutParams();
-					versionSizeLp.topMargin = 0;
-					layout.setLayoutParams(versionSizeLp);
-					layout.removeAllViews();
-					layout.addView(tvAppVersion);
-				}
-			});
+			if (hooked) return;
 		}
+
+		Method descriptionView = XposedHelpers.findMethodExactIfExists(holder, "getTvDes");
+		Field legacyInfo = findDeclaredFieldOfType(legacy, apkInfo);
+		Method[] bindings = XposedHelpers.findMethodsByExactParameters(legacy, void.class, holder);
+		if (descriptionView == null || legacyInfo == null || bindings.length != 1) {
+			XposedHelpers.log("Installer metadata display binder unavailable");
+			return;
+		}
+		ModuleHelper.hookMethod(bindings[0], new MethodHook() {
+			@Override
+			protected void after(MethodHookParam param) throws Throwable {
+				renderInstallerMetadata(param.getArgs()[0], legacyInfo.get(param.getThisObject()), descriptionView);
+			}
+		});
+	}
+
+	private static Field findDeclaredFieldOfType(Class<?> owner, Class<?> type) {
+		for (Field field : owner.getDeclaredFields()) {
+			if (field.getType() == type) {
+				field.setAccessible(true);
+				return field;
+			}
+		}
+		return null;
+	}
+
+	private static void renderInstallerMetadata(Object holder, Object apkInfo, Method versionView)
+			throws Throwable {
+		if (holder == null || apkInfo == null || !(versionView.invoke(holder) instanceof TextView version)) return;
+		if (!(XposedHelpers.callMethod(apkInfo, "getPackageInfo") instanceof PackageInfo candidate)
+				|| candidate.applicationInfo == null) return;
+		Object installed = XposedHelpers.callMethod(apkInfo, "getInstalledPackageInfo");
+		Resources strings = ModuleHelper.getModuleRes(version.getContext());
+		String codeLabel = strings.getString(R.string.various_installappinfo_vercode) + ": ";
+		String sdkLabel = strings.getString(R.string.various_installappinfo_sdk) + ": ";
+		String separator = " → ";
+		String currentText = version.getText().toString();
+		int previousMetadata = currentText.indexOf("\n" + codeLabel);
+		SpannableStringBuilder details = new SpannableStringBuilder(previousMetadata < 0
+				? version.getText() : version.getText().subSequence(0, previousMetadata));
+		details.append("\n").append(codeLabel);
+		if (installed instanceof ApplicationInfo) {
+			details.append(String.valueOf(XposedHelpers.callMethod(apkInfo, "getInstalledVersionCode"))).append(separator);
+		}
+		details.append(String.valueOf(candidate.getLongVersionCode())).append("\n").append(sdkLabel);
+		if (installed instanceof ApplicationInfo app) {
+			details.append(app.minSdkVersion + "–" + app.targetSdkVersion).append(separator);
+		}
+		ApplicationInfo app = candidate.applicationInfo;
+		details.append(app.minSdkVersion + "–" + app.targetSdkVersion);
+		version.setSingleLine(false);
+		version.setMaxLines(5);
+		version.setText(details);
 	}
 
 	public static void MiuiPackageInstallerHook(PackageReadyParam lpparam) {

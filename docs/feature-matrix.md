@@ -75,7 +75,7 @@
 | prefs_launcher | 捏动作 | launcher_pinch | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 捏动作 | 静态登记，待实机 |
 | prefs_launcher | 扩展动作 | launcher_spread | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 扩展动作 | 静态登记，待实机 |
 | prefs_launcher | 错误修复 | launcher_cat_bugfixes | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 错误修复 | 静态登记，待实机 |
-| prefs_launcher | 禁用日志和统计 | launcher_disable_log | true | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 禁用日志和统计 | 已同步，维护版作用域内桌面进程重载正常，统计行为待独立验证 |
+| prefs_launcher | 禁用日志和统计 | launcher_disable_log | true | 小米桌面 / 壁纸（按功能） | 从桌面点击应用图标，核对启动统计入口 | 实机点击应用后，桌面 Hook 拦截该应用启动统计事件 |
 | prefs_launcher | 修复应用信息 | launcher_fixlaunch | false | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 修复应用信息 | 静态登记，待实机 |
 | prefs_launcher | 其他 | launcher_cat_other | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 其他 | 静态登记，待实机 |
 | prefs_launcher | 无限滚动 | launcher_infinitescroll | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 无限滚动 | 静态登记，待实机 |
@@ -207,7 +207,7 @@
 | prefs_system | 自定义日期格式 | system_cc_dateformat |  | SystemUI | 开启 system_cc_hidedate 后，切换本项并比较 自定义日期格式 | 静态登记，待实机 |
 | prefs_system | 隐藏运营商名称 | system_qs_hideoperator | false | SystemUI | 切换本项，复现并比较 隐藏运营商名称 | 同一进程重建布局后实机确认运营商名称隐藏 |
 | prefs_system | 隐藏运营商名称之间的分隔线 | system_cc_hideoperator_delimiter | false | SystemUI | 切换本项，复现并比较 隐藏运营商名称之间的分隔线 | 实机隐藏分隔线并保留运营商名称 |
-| prefs_system | 显示步数 | system_cc_show_stepcount | false | SystemUI + 小米健康 | 打开控制中心；对照步数提供方与显示值 | 已适配当前布局，实机未显示有效步数，数据源待确认 |
+| prefs_system | 显示步数 | system_cc_show_stepcount | false | SystemUI + 小米健康 | 打开控制中心；对照步数提供方与显示值 | 0.1.16 实机完成视图绑定，小米健康接口返回地区拒绝码 3 |
 | prefs_system | 点击磁贴后自动收起 | system_cc_collapse_after_clicked | false | SystemUI | 切换本项，复现并比较 点击磁贴后自动收起 | 静态登记，待实机 |
 | prefs_system | 长按磁贴时以小窗打开 | system_cc_freeform_when_longclick | false | SystemUI | 切换本项，复现并比较 长按磁贴时以小窗打开 | 静态登记，待实机 |
 | prefs_system | 隐藏编辑按钮 | system_cc_hide_edit | false | SystemUI | 切换本项，复现并比较 隐藏编辑按钮 | 控制中心底部编辑按钮隐藏与恢复对照通过 |
@@ -379,7 +379,7 @@
 | prefs_system_detailednetspeed | 上下偏移量 | system_netspeed_verticaloffset | 8 | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 上下偏移量 | 静态登记，待实机 |
 | prefs_system_detailednetspeed | 水平对齐 | system_detailednetspeed_align | 1 | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 水平对齐 | 静态登记，待实机 |
 | prefs_system_hideicons | 电池图片 | system_statusbaricons_battery1 | false | SystemUI 电池视图 | 切换本项，复现并比较 电池图片 | Nuwa 0.1.1 实机确认电池图片可隐藏 |
-| prefs_system_hideicons | 电池百分比符号 | system_statusbaricons_battery4 | false | SystemUI 电池视图 | 切换本项，复现并比较 电池百分比符号 | 静态登记，待实机 |
+| prefs_system_hideicons | 电池百分比符号 | system_statusbaricons_battery4 | false | SystemUI 电池视图 | 切到外置电量样式，对照数字和百分号 | 实机外置电量样式中，开启后仅隐藏百分号 |
 | prefs_system_hideicons | 隐藏电量文字但显示在控制中心 | system_statusbaricons_battery2 | false | SystemUI 电池视图 | 切换本项，复现并比较 隐藏电量文字但显示在控制中心 | 状态栏及锁屏保留电池轮廓并隐藏内嵌数字，控制中心仍显示电量 |
 | prefs_system_hideicons | 充电指示器 | system_statusbaricons_battery3 | false | SystemUI 电池视图 | 切换本项，复现并比较 充电指示器 | 实机充电时确认闪电图标可隐藏 |
 | prefs_system_hideicons | 隐私指示 | system_statusbaricons_privacy_prompt | — | SystemUI | 切换本项，复现并比较 隐私指示 | 静态登记，待实机 |
@@ -387,7 +387,7 @@
 | prefs_system_hideicons | 闹钟 | system_statusbaricons_alarm | false | SystemUI | 切换本项，复现并比较 闹钟 | 静态登记，待实机 |
 | prefs_system_hideicons | 选择闹钟图标的可见性 | system_statusbaricons_alarmn | 0 | SystemUI | 开启 system_statusbaricons_alarm 后，切换本项并比较 选择闹钟图标的可见性 | 静态登记，待实机 |
 | prefs_system_hideicons | 蓝牙 | system_statusbaricons_bluetoothicn | false | SystemUI 蓝牙槽位 | 蓝牙图标可见时，开关前后读取槽位可见性 | 原版恢复通过；Nuwa 蓝牙槽位开关对照通过 |
-| prefs_system_hideicons | 蓝牙电量 | system_statusbaricons_btbattery | false | SystemUI | 切换本项，复现并比较 蓝牙电量 | 静态登记，待实机 |
+| prefs_system_hideicons | 蓝牙电量 | system_statusbaricons_btbattery | false | SystemUI 蓝牙电量槽位 | 连接能上报电量的耳机，对照蓝牙电量槽位 | 耳机实际报告电量，隐藏开关关闭时槽位可见，开启时不可见 |
 | prefs_system_hideicons | 蓝牙设备解锁 | system_statusbaricons_ble_unlock | false | SystemUI | 切换本项，复现并比较 蓝牙设备解锁 | 静态登记，安全设置专项 |
 | prefs_system_hideicons | 移动网络信号 | system_statusbaricons_signal | false | SystemUI 移动信号视图 | 双卡在线；分别核对 Wi-Fi 连上和断开 | Wi-Fi 条件下双卡视图开关对照通过；始终隐藏模式待验 |
 | prefs_system_hideicons | 仅连接至Wi-Fi时 | system_statusbaricons_signal_wificonnected | false | SystemUI | 双卡在线并开启信号隐藏；同进程核对 Wi-Fi 连接、断开、重连 | 开启时连接隐藏、断开恢复、重连隐藏；关闭后三态均可见 |
@@ -560,14 +560,14 @@
 | prefs_various | 将电池优化设置持久化 | various_persist_batteryoptimization | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 将电池优化设置持久化 | 静态登记，待实机 |
 | prefs_various | 扫描时禁止应用远程检测 | various_disable_defraud_apps_detect | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 扫描时禁止应用远程检测 | 静态登记，安全设置专项 |
 | prefs_various | 允许其更新系统应用 | various_miuiinstaller | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 允许其更新系统应用 | 静态登记，安全设置专项 |
-| prefs_various | 显示安装包信息 | various_installappinfo | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 显示安装包信息 | 静态登记，待实机 |
+| prefs_various | 显示安装包信息 | various_installappinfo | false | 小米安装器预览页 | 打开已知 APK 的系统安装预览，核对版本代码与 SDK | 0.1.15 实机更新预览显示原生版本名、版本代码与 SDK 范围 |
 | prefs_various | 净化安装过程 | various_installer_purify | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 净化安装过程 | 静态登记，安全设置专项 |
 | prefs_various | 跳过开启特殊权限的倒计时 | various_skip_interceptperm | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 跳过开启特殊权限的倒计时 | 静态登记，安全设置专项 |
 | prefs_various | 默认打开 | various_replace_defaultopen_with_openbydefault | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 默认打开 | 静态登记，待实机 |
 | prefs_various | 跳过安全体检 | various_skip_securityscan | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 跳过安全体检 | 静态登记，安全设置专项 |
-| prefs_various | 电池页面显示温度值 | various_show_battery_temperature | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 电池页面显示温度值 | 静态登记，待实机 |
+| prefs_various | 电池页面显示温度值 | various_show_battery_temperature | false | 手机管家电池页 | 打开手机管家电池页，对照系统电池温度 | 维护版临时作用域实测电池页显示模块格式的温度 |
 | prefs_various | 禁用侧边栏应用推荐黑名单 | various_disable_freeform_suggest_blacklist | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 禁用侧边栏应用推荐黑名单 | 静态登记，待实机 |
-| prefs_various | 侧边栏不显示推荐应用 | various_disable_dock_suggest | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 侧边栏不显示推荐应用 | 静态登记，待实机 |
+| prefs_various | 侧边栏不显示推荐应用 | various_disable_dock_suggest | false | 手机管家侧边栏 | 打开原生有推荐的侧边栏，对照开关 | 已同步，未取得原生侧边栏推荐场景 |
 | prefs_various | 禁止重置模糊预览图列表 | various_disable_reset_recents_privacy_blur | — | 系统框架 / 对应系统应用 | 切换本项，复现并比较 禁止重置模糊预览图列表 | 静态登记，待实机 |
 | prefs_various | 隐藏侧边栏 | various_enable_expand_sidebar | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 隐藏侧边栏 | 静态登记，待实机 |
 | prefs_various | 保留侧滑展开 | various_swipe_expand_sidebar | false | 系统框架 / 对应系统应用 | 开启 various_enable_expand_sidebar 后，切换本项并比较 保留侧滑展开 | 静态登记，待实机 |
@@ -576,8 +576,8 @@
 | prefs_various | 通话时屏幕亮度 | various_calluibright_cat | — | 系统框架 / 对应系统应用 | 切换本项，复现并比较 通话时屏幕亮度 | 静态登记，待实机 |
 | prefs_various | 全限制 | various_restrictapp | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 全限制 | 静态登记，安全设置专项 |
 | prefs_various | 应用状态控制 | various_disableapp | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 应用状态控制 | 静态登记，安全设置专项 |
-| prefs_various | 隐藏应用信息页面的举报按钮 | various_hide_report_ondetails | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 隐藏应用信息页面的举报按钮 | 静态登记，待实机 |
-| prefs_various | 显示附加应用详情 | various_appdetails | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 显示附加应用详情 | 静态登记，待实机 |
+| prefs_various | 隐藏应用信息页面的举报按钮 | various_hide_report_ondetails | false | 手机管家应用管理 | 打开原生菜单有举报项的应用详情，对照开关 | 试验应用的原生详情菜单无举报项，缺少开关对照条件 |
+| prefs_various | 显示附加应用详情 | various_appdetails | false | 手机管家应用详情 | 从应用管理打开应用详情，核对版本代码与目标 SDK | 维护版临时作用域实测显示版本代码和目标 SDK |
 | prefs_various | 已安装应用的初始排列顺序 | various_appsort | 1 | 系统框架 / 对应系统应用 | 切换本项，复现并比较 已安装应用的初始排列顺序 | 静态登记，待实机 |
 | prefs_various | 竖屏时底部填充 | various_gboardpadding_port | 0 | 系统框架 / 对应系统应用 | 切换本项，复现并比较 竖屏时底部填充 | 静态登记，待实机 |
 | prefs_various | 横屏时底部填充 | various_gboardpadding_land | 0 | 系统框架 / 对应系统应用 | 切换本项，复现并比较 横屏时底部填充 | 静态登记，待实机 |

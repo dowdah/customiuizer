@@ -1367,10 +1367,25 @@ public class Launcher {
 
     public static void DisableLauncherLogHook(PackageReadyParam lpparam) {
         ModuleHelper.hookAllMethods("com.miui.home.launcher.AnalyticalDataCollectorJobService", lpparam.getClassLoader(), "onStartJob", HookerClassHelper.returnConstant(false));
-        ModuleHelper.findAndHookMethod("com.miui.home.launcher.AnalyticalDataCollector", lpparam.getClassLoader(), "canTrackLaunchAppEvent", HookerClassHelper.returnConstant(false));
+        ModuleHelper.findAndHookMethod("com.miui.home.launcher.AnalyticalDataCollector", lpparam.getClassLoader(), "canTrackLaunchAppEvent", new MethodHook() {
+            private boolean reported;
+
+            @Override
+            protected void before(MethodHookParam param) {
+                if (!reported) {
+                    reported = true;
+                    XposedHelpers.log("Launcher app-launch analytics event suppressed");
+                }
+                param.returnAndSkip(false);
+            }
+        });
         Class <?> OneTrackInterfaceUtils = findClassIfExists("com.miui.home.launcher.common.OneTrackInterfaceUtils", lpparam.getClassLoader());
-        if (OneTrackInterfaceUtils != null) {
+        if (OneTrackInterfaceUtils != null
+                && ModuleHelper.getStaticObjectFieldSilently(OneTrackInterfaceUtils, "IS_ENABLE") instanceof Boolean) {
             XposedHelpers.setStaticObjectField(OneTrackInterfaceUtils, "IS_ENABLE", false);
+            if (Boolean.FALSE.equals(ModuleHelper.getStaticObjectFieldSilently(OneTrackInterfaceUtils, "IS_ENABLE"))) {
+                XposedHelpers.log("Launcher OneTrack collection disabled");
+            }
         }
     }
 

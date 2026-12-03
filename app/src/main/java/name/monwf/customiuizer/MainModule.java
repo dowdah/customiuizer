@@ -234,6 +234,13 @@ public class MainModule extends XposedModule {
                 return;
             }
 
+            if (MainModule.mPrefs.getBoolean("system_qs_hideoperator")
+                || MainModule.mPrefs.getBoolean("system_cc_hideoperator_delimiter")
+                || MainModule.mPrefs.getBoolean("system_cc_show_stepcount")
+            ) {
+                SystemUI.CCCarrierAndStepsHook(lpparam);
+            }
+
             if (mPrefs.getStringAsInt("various_showcallui", 0) > 0
                 || mPrefs.getBoolean("controls_volumecursor")
             ) GlobalActions.setupForegroundMonitor(lpparam);
@@ -477,12 +484,6 @@ public class MainModule extends XposedModule {
                 SystemUI.NotificationImportanceHook(lpparam);
             }
             if (mPrefs.getStringAsInt("system_nolightuponcharges", 1) > 1) SystemUI.NoLightUpOnChargeHook(lpparam);
-            if (MainModule.mPrefs.getBoolean("system_qs_hideoperator")
-                || MainModule.mPrefs.getBoolean("system_cc_hideoperator_delimiter")
-                || MainModule.mPrefs.getBoolean("system_cc_show_stepcount")
-            ) {
-                SystemUI.CCCarrierAndStepsHook(lpparam);
-            }
         }
 
         if (pkg.equals("com.miui.guardprovider")) {

@@ -2422,18 +2422,32 @@ public class SystemUI {
                 }
             }
         });
-        ModuleHelper.findAndHookMethod(layout, "onMeasure", int.class, int.class, new MethodHook() {
+        var handle = ModuleHelper.findAndHookMethod(layout, "onMeasure", int.class, int.class, new MethodHook() {
+            private boolean reportedStepBinding;
+            private int controlCenterHeaderId;
+
             @Override
             protected void after(MethodHookParam param) throws ReflectiveOperationException {
                 boolean hideOperator = MainModule.mPrefs.getBoolean("system_qs_hideoperator");
                 boolean hideDelimiter = hideOperator || MainModule.mPrefs.getBoolean("system_cc_hideoperator_delimiter");
-                boolean showSteps = MainModule.mPrefs.getBoolean("system_cc_show_stepcount");
                 View header = (View) param.getThisObject();
+                if (controlCenterHeaderId == 0) {
+                    controlCenterHeaderId = header.getResources().getIdentifier(
+                            "normal_control_center_carrier_layout", "id", header.getContext().getPackageName());
+                }
+                boolean showSteps = MainModule.mPrefs.getBoolean("system_cc_show_stepcount")
+                        && (controlCenterHeaderId == 0 || header.getId() == controlCenterHeaderId);
                 headers.add(header);
                 Object left = ModuleHelper.getObjectFieldSilently(header, "leftCarrierTextView");
                 Object right = ModuleHelper.getObjectFieldSilently(header, "rightCarrierTextView");
-                Object lead = carrier.isInstance(left) ? left : right;
+                Object lead = carrier.isInstance(left) && (!(left instanceof View leftView)
+                        || leftView.getVisibility() == View.VISIBLE || !carrier.isInstance(right)) ? left : right;
                 Object text = getTextView != null && carrier.isInstance(lead) ? getTextView.invoke(lead) : null;
+                if (showSteps && !reportedStepBinding) {
+                    reportedStepBinding = true;
+                    XposedHelpers.log(text instanceof TextView ? "Control center step text view bound"
+                            : "Control center step text view unavailable");
+                }
                 boolean hasSteps = false;
                 if (text instanceof TextView carrierText) {
                     if (showSteps) hasSteps = StepCounterController.bindModernCarrier(carrierText, hideOperator);
@@ -2449,6 +2463,10 @@ public class SystemUI {
                 setCarrierViewHidden(hiddenViews, ModuleHelper.getObjectFieldSilently(header, "carrierSeparatorText"), hideDelimiter);
             }
         });
+        if (MainModule.mPrefs.getBoolean("system_cc_show_stepcount")) {
+            XposedHelpers.log(handle != null ? "Control center step display hook installed"
+                    : "Control center step display hook unavailable");
+        }
     }
 
     private static void setCarrierViewHidden(Map<View, Float> hiddenViews, Object item, boolean hidden) {

@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
@@ -24,7 +25,8 @@ public class StepCounterController {
     private static Runnable updateStepsRunnable;
     private static String stepsWithGoal;
     private static boolean querying;
-    private static boolean unavailableReported;
+    private static String lastUnavailableReason;
+    private static boolean readableReported;
 
     private static final class ModernCarrier {
         CharSequence carrier;
@@ -54,19 +56,30 @@ public class StepCounterController {
         worker.post(() -> {
             Uri uri = Uri.parse("content://com.mi.health.provider.main/activity/steps/brief");
             String value = null;
+            String unavailableReason = "provider returned no values";
             try (Cursor cursor = mContext.getContentResolver().query(uri, new String[]{"steps", "goal"}, null, null, null)) {
-                if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0) && !cursor.isNull(1)) {
-                    value = cursor.getString(0) + "/" + cursor.getString(1);
+                if (cursor != null) {
+                    Bundle extras = cursor.getExtras();
+                    int code = extras == null ? 0 : extras.getInt("code", 0);
+                    if (code != 0) {
+                        unavailableReason = "provider returned status " + code;
+                    } else if (cursor.moveToFirst()) {
+                        int steps = cursor.getColumnIndex("steps");
+                        int goal = cursor.getColumnIndex("goal");
+                        if (steps >= 0 && goal >= 0 && !cursor.isNull(steps) && !cursor.isNull(goal)) {
+                            value = cursor.getString(steps) + "/" + cursor.getString(goal);
+                        }
+                    }
                 }
             } catch (RuntimeException error) {
-                if (!unavailableReported) {
-                    unavailableReported = true;
-                    XposedHelpers.log("Control center step data unavailable: " + error.getClass().getSimpleName());
-                }
+                unavailableReason = error.getClass().getSimpleName();
             }
-            if (value == null && !unavailableReported) {
-                unavailableReported = true;
-                XposedHelpers.log("Control center step provider returned no values");
+            if (value == null && !TextUtils.equals(lastUnavailableReason, unavailableReason)) {
+                lastUnavailableReason = unavailableReason;
+                XposedHelpers.log("Control center step data unavailable: " + unavailableReason);
+            } else if (value != null && !readableReported) {
+                readableReported = true;
+                XposedHelpers.log("Control center step provider returned steps and goal");
             }
             String result = value;
             mHandler.post(() -> {
