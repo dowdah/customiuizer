@@ -17,6 +17,7 @@ import name.monwf.customiuizer.CredentialsLauncher;
 import name.monwf.customiuizer.PrefsProvider;
 import name.monwf.customiuizer.R;
 import name.monwf.customiuizer.SubFragment;
+import name.monwf.customiuizer.health.HealthStepsActivity;
 import name.monwf.customiuizer.prefs.CheckBoxPreferenceEx;
 import name.monwf.customiuizer.qs.AutoRotateService;
 import name.monwf.customiuizer.utils.AppHelper;
@@ -274,6 +275,10 @@ public class System extends SubFragment {
 				findPreference("pref_key_system_colorizenotifs_apps").setOnPreferenceClickListener(openAppsEdit);
 				break;
 			case "pref_key_system_cat_qs":
+				findPreference("pref_key_health_steps_permissions").setOnPreferenceClickListener(preference -> {
+					startActivity(new Intent(requireContext(), HealthStepsActivity.class));
+					return true;
+				});
 				if (Build.IS_INTERNATIONAL_BUILD) {
 					findPreference("pref_key_system_cc_switch_qsandnotification").setVisible(false);
 				}

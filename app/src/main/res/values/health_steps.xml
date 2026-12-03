@@ -1,0 +1,12 @@
+<resources>
+    <string name="health_steps_title">Step data permissions</string>
+    <string name="health_steps_explanation">Nuwa reads today’s step count shared by Xiaomi Health through Health Connect. It uses the count on this device in Control Center. It does not store the count, upload it, or read other health data. To stop sharing, revoke access in Health Connect.</string>
+    <string name="health_steps_grant_read">Allow reading steps</string>
+    <string name="health_steps_grant_background">Allow background reading</string>
+    <string name="health_steps_background_granted">Background reading is allowed.</string>
+    <string name="health_steps_background_needed">Control Center needs background access to refresh while Nuwa is closed.</string>
+    <string name="health_steps_manage">Health Connect</string>
+    <string name="health_steps_empty">Xiaomi Health has not shared any steps for today yet.</string>
+    <string name="health_steps_error">Could not read today’s steps. Check permissions in Health Connect.</string>
+    <string name="health_steps_value">%1$,d steps</string>
+</resources>

@@ -365,12 +365,12 @@ public class Various {
 	public static void HideReportButtonHook(PackageReadyParam lpparam) {
 		ModuleHelper.findAndHookMethod("com.miui.appmanager.ApplicationsDetailsActivity", lpparam.getClassLoader(), "onCreateOptionsMenu", Menu.class, new MethodHook() {
 			@Override
-			protected void after(final MethodHookParam param) throws Throwable {
-				Menu menu = (Menu)param.getArgs()[0];
-				MenuItem reportMenu = menu.findItem(4);
-				if (reportMenu != null) {
-					reportMenu.setVisible(false);
-				}
+			protected void after(MethodHookParam param) {
+				Activity activity = (Activity) param.getThisObject();
+				Menu menu = (Menu) param.getArgs()[0];
+				int id = activity.getResources().getIdentifier("app_report", "id", activity.getPackageName());
+				MenuItem reportMenu = menu.findItem(id != 0 ? id : 4);
+				if (reportMenu != null) reportMenu.setVisible(false);
 			}
 		});
 	}

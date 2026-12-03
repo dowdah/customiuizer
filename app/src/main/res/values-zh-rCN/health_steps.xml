@@ -1,0 +1,12 @@
+<resources>
+    <string name="health_steps_title">步数数据授权</string>
+    <string name="health_steps_explanation">米客只读取小米健康通过健康数据共享提供的今日步数，并在本机控制中心显示。步数不保存、不上传，也不会读取其他健康数据。可以随时在健康数据共享中撤销授权。</string>
+    <string name="health_steps_grant_read">允许读取步数</string>
+    <string name="health_steps_grant_background">允许后台读取</string>
+    <string name="health_steps_background_granted">已允许后台读取。</string>
+    <string name="health_steps_background_needed">允许后台读取后，关闭米客时控制中心仍可刷新。</string>
+    <string name="health_steps_manage">健康数据共享</string>
+    <string name="health_steps_empty">今天还没有小米健康共享的步数。</string>
+    <string name="health_steps_error">无法读取今日步数，请检查健康数据共享权限。</string>
+    <string name="health_steps_value">%1$,d 步</string>
+</resources>

@@ -17,6 +17,8 @@ import java.util.ArrayList;
 import java.util.Map;
 import java.util.WeakHashMap;
 
+import name.monwf.customiuizer.health.HealthStepsProvider;
+
 public class StepCounterController {
     private static ArrayList<TextView> stepViewList = new ArrayList<TextView>();
     private static final Map<TextView, ModernCarrier> modernCarriers = new WeakHashMap<>();
@@ -27,6 +29,7 @@ public class StepCounterController {
     private static boolean querying;
     private static String lastUnavailableReason;
     private static boolean readableReported;
+    private static String lastHealthConnectStatus;
 
     private static final class ModernCarrier {
         CharSequence carrier;
@@ -54,32 +57,51 @@ public class StepCounterController {
         if (querying || (stepViewList.isEmpty() && modernCarriers.isEmpty())) return;
         querying = true;
         worker.post(() -> {
-            Uri uri = Uri.parse("content://com.mi.health.provider.main/activity/steps/brief");
             String value = null;
             String unavailableReason = "provider returned no values";
-            try (Cursor cursor = mContext.getContentResolver().query(uri, new String[]{"steps", "goal"}, null, null, null)) {
-                if (cursor != null) {
-                    Bundle extras = cursor.getExtras();
-                    int code = extras == null ? 0 : extras.getInt("code", 0);
-                    if (code != 0) {
-                        unavailableReason = "provider returned status " + code;
-                    } else if (cursor.moveToFirst()) {
-                        int steps = cursor.getColumnIndex("steps");
-                        int goal = cursor.getColumnIndex("goal");
-                        if (steps >= 0 && goal >= 0 && !cursor.isNull(steps) && !cursor.isNull(goal)) {
-                            value = cursor.getString(steps) + "/" + cursor.getString(goal);
+            String healthConnectStatus = "bridge unavailable";
+            try {
+                Bundle healthSteps = mContext.getContentResolver().call(
+                        HealthStepsProvider.URI, HealthStepsProvider.TODAY, null, null);
+                if (healthSteps != null) {
+                    value = healthSteps.getString(HealthStepsProvider.STEPS);
+                    healthConnectStatus = value == null ? healthSteps.getString(HealthStepsProvider.STATUS, "query failed") : "readable";
+                }
+            } catch (RuntimeException ignored) {
+                // The independently authorized Xiaomi provider may still be available.
+            }
+            if (!TextUtils.equals(lastHealthConnectStatus, healthConnectStatus)) {
+                lastHealthConnectStatus = healthConnectStatus;
+                XposedHelpers.log("Control center Health Connect: " + healthConnectStatus);
+            }
+            boolean fromHealthConnect = value != null;
+            if (!fromHealthConnect) {
+                Uri uri = Uri.parse("content://com.mi.health.provider.main/activity/steps/brief");
+                try (Cursor cursor = mContext.getContentResolver().query(uri, new String[]{"steps", "goal"}, null, null, null)) {
+                    if (cursor != null) {
+                        Bundle extras = cursor.getExtras();
+                        int code = extras == null ? 0 : extras.getInt("code", 0);
+                        if (code != 0) {
+                            unavailableReason = "provider returned status " + code;
+                        } else if (cursor.moveToFirst()) {
+                            int steps = cursor.getColumnIndex("steps");
+                            int goal = cursor.getColumnIndex("goal");
+                            if (steps >= 0 && goal >= 0 && !cursor.isNull(steps) && !cursor.isNull(goal)) {
+                                value = cursor.getString(steps) + "/" + cursor.getString(goal);
+                            }
                         }
                     }
+                } catch (RuntimeException error) {
+                    unavailableReason = error.getClass().getSimpleName();
                 }
-            } catch (RuntimeException error) {
-                unavailableReason = error.getClass().getSimpleName();
             }
             if (value == null && !TextUtils.equals(lastUnavailableReason, unavailableReason)) {
                 lastUnavailableReason = unavailableReason;
                 XposedHelpers.log("Control center step data unavailable: " + unavailableReason);
             } else if (value != null && !readableReported) {
                 readableReported = true;
-                XposedHelpers.log("Control center step provider returned steps and goal");
+                XposedHelpers.log(fromHealthConnect ? "Control center steps from Health Connect Xiaomi Health records"
+                        : "Control center step provider returned steps and goal");
             }
             String result = value;
             mHandler.post(() -> {
