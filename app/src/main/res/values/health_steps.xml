@@ -9,4 +9,9 @@
     <string name="health_steps_empty">Xiaomi Health has not shared any steps for today yet.</string>
     <string name="health_steps_error">Could not read today’s steps. Check permissions in Health Connect.</string>
     <string name="health_steps_value">%1$,d steps</string>
+    <string name="health_widget_title">Xiaomi step widget</string>
+    <string name="health_widget_explanation">Allow Nuwa to host Xiaomi Health’s step widget. Control Center can show the number it displays today.</string>
+    <string name="health_widget_connect">Allow step widget</string>
+    <string name="health_widget_disconnect">Remove step widget</string>
+    <string name="health_widget_unavailable">This Xiaomi Health step widget is unavailable.</string>
 </resources>

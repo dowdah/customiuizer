@@ -23,6 +23,8 @@ public final class HealthStepsProvider extends ContentProvider {
     public static final String TODAY = "today";
     public static final String STEPS = "steps";
     public static final String STATUS = "status";
+    public static final String SOURCE = "source";
+    public static final String WIDGET = "widget";
     private static final String SYSTEM_UI = "com.android.systemui";
     private static final String STATUS_BAR_PERMISSION = "android.permission.STATUS_BAR_SERVICE";
 
@@ -39,11 +41,29 @@ public final class HealthStepsProvider extends ContentProvider {
         }
         context.enforceCallingPermission(STATUS_BAR_PERMISSION, null);
         Bundle result = new Bundle();
-        if (!TODAY.equals(method)
-                || !HealthSteps.hasPermission(context, HealthPermissions.READ_STEPS)
+        if (!TODAY.equals(method)) return result;
+        readHealthConnect(context, result);
+        if (!result.containsKey(STEPS)) {
+            try {
+                String steps = XiaomiStepWidget.readToday(context).get(2, TimeUnit.SECONDS);
+                if (steps != null) {
+                    result.putString(STEPS, steps);
+                    result.putString(SOURCE, WIDGET);
+                }
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+            } catch (ExecutionException | TimeoutException ignored) {
+                // Leave the native carrier text in place until a later refresh.
+            }
+        }
+        return result;
+    }
+
+    private void readHealthConnect(Context context, Bundle result) {
+        if (!HealthSteps.hasPermission(context, HealthPermissions.READ_STEPS)
                 || !HealthSteps.hasPermission(context, HealthPermissions.READ_HEALTH_DATA_IN_BACKGROUND)) {
             result.putString(STATUS, "read permission unavailable");
-            return result;
+            return;
         }
         try {
             // Health Connect authorizes this app on a worker outside the incoming Binder call.
@@ -61,7 +81,6 @@ public final class HealthStepsProvider extends ContentProvider {
         } catch (ExecutionException | TimeoutException ignored) {
             result.putString(STATUS, "query failed");
         }
-        return result;
     }
 
     @Override

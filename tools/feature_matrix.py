@@ -18,7 +18,7 @@ TARGETS = {
     "system_hidestatusbar_whenscreenshot": "SystemUI + 小米截图",
     "controls_hidenavbar_whenscreenshot": "SystemUI + 小米截图",
     "system_hidestatusbar_whenscreenrecord": "SystemUI + 小米录屏",
-    "system_cc_show_stepcount": "SystemUI + 健康数据共享 + 小米健康",
+    "system_cc_show_stepcount": "SystemUI + 小米健康授权组件 / Health Connect",
     "system_epm": "SystemUI 电源菜单",
     "system_statusbar_dualsimin2rows": "SystemUI 移动信号",
     "system_statusbar_mobiletype_single": "SystemUI 移动信号",
@@ -99,7 +99,7 @@ OBSERVED = {
     "controls_hidenavbar_whenscreenshot": "已适配当前导航栏视图，系统截图中底部手势线隐藏",
     "system_statusbaricons_bluetoothicn": "原版恢复通过；Nuwa 蓝牙槽位开关对照通过",
     "system_statusbar_mobiletype_single": "公开源码已处理旧容器缺失，布局待实机",
-    "system_cc_show_stepcount": "实机授权后 Health Connect 可查询，小米健康未写入当日步数，控制中心待数据验收",
+    "system_cc_show_stepcount": "小米健康首页、授权组件和控制中心步数一致，开关对照通过",
 }
 RESTRICTED = (
     "disableintegrity", "downgrade", "removesecure", "nopassword", "untrusted", "disable_defraud",

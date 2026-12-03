@@ -9,4 +9,9 @@
     <string name="health_steps_empty">今天还没有小米健康共享的步数。</string>
     <string name="health_steps_error">无法读取今日步数，请检查健康数据共享权限。</string>
     <string name="health_steps_value">%1$,d 步</string>
+    <string name="health_widget_title">小米步数组件</string>
+    <string name="health_widget_explanation">授权米客托管小米健康的步数组件后，控制中心可以显示组件提供的今日步数。</string>
+    <string name="health_widget_connect">授权步数组件</string>
+    <string name="health_widget_disconnect">移除步数组件</string>
+    <string name="health_widget_unavailable">当前小米健康的步数组件不可用。</string>
 </resources>

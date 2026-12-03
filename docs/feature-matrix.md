@@ -207,7 +207,7 @@
 | prefs_system | 自定义日期格式 | system_cc_dateformat |  | SystemUI | 开启 system_cc_hidedate 后，切换本项并比较 自定义日期格式 | 静态登记，待实机 |
 | prefs_system | 隐藏运营商名称 | system_qs_hideoperator | false | SystemUI | 切换本项，复现并比较 隐藏运营商名称 | 同一进程重建布局后实机确认运营商名称隐藏 |
 | prefs_system | 隐藏运营商名称之间的分隔线 | system_cc_hideoperator_delimiter | false | SystemUI | 切换本项，复现并比较 隐藏运营商名称之间的分隔线 | 实机隐藏分隔线并保留运营商名称 |
-| prefs_system | 显示步数 | system_cc_show_stepcount | false | SystemUI + 健康数据共享 + 小米健康 | 打开控制中心；对照步数提供方与显示值 | 实机授权后 Health Connect 可查询，小米健康未写入当日步数，控制中心待数据验收 |
+| prefs_system | 显示步数 | system_cc_show_stepcount | false | SystemUI + 小米健康授权组件 / Health Connect | 打开控制中心；对照步数提供方与显示值 | 小米健康首页、授权组件和控制中心步数一致，开关对照通过 |
 | prefs_system | 点击磁贴后自动收起 | system_cc_collapse_after_clicked | false | SystemUI | 切换本项，复现并比较 点击磁贴后自动收起 | 静态登记，待实机 |
 | prefs_system | 长按磁贴时以小窗打开 | system_cc_freeform_when_longclick | false | SystemUI | 切换本项，复现并比较 长按磁贴时以小窗打开 | 静态登记，待实机 |
 | prefs_system | 隐藏编辑按钮 | system_cc_hide_edit | false | SystemUI | 切换本项，复现并比较 隐藏编辑按钮 | 控制中心底部编辑按钮隐藏与恢复对照通过 |

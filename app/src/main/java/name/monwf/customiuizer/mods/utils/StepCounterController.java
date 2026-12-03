@@ -60,12 +60,15 @@ public class StepCounterController {
             String value = null;
             String unavailableReason = "provider returned no values";
             String healthConnectStatus = "bridge unavailable";
+            boolean fromWidget = false;
             try {
                 Bundle healthSteps = mContext.getContentResolver().call(
                         HealthStepsProvider.URI, HealthStepsProvider.TODAY, null, null);
                 if (healthSteps != null) {
                     value = healthSteps.getString(HealthStepsProvider.STEPS);
-                    healthConnectStatus = value == null ? healthSteps.getString(HealthStepsProvider.STATUS, "query failed") : "readable";
+                    fromWidget = HealthStepsProvider.WIDGET.equals(healthSteps.getString(HealthStepsProvider.SOURCE));
+                    healthConnectStatus = value == null || fromWidget
+                            ? healthSteps.getString(HealthStepsProvider.STATUS, "query failed") : "readable";
                 }
             } catch (RuntimeException ignored) {
                 // The independently authorized Xiaomi provider may still be available.
@@ -74,8 +77,8 @@ public class StepCounterController {
                 lastHealthConnectStatus = healthConnectStatus;
                 XposedHelpers.log("Control center Health Connect: " + healthConnectStatus);
             }
-            boolean fromHealthConnect = value != null;
-            if (!fromHealthConnect) {
+            boolean fromAuthorizedSource = value != null;
+            if (!fromAuthorizedSource) {
                 Uri uri = Uri.parse("content://com.mi.health.provider.main/activity/steps/brief");
                 try (Cursor cursor = mContext.getContentResolver().query(uri, new String[]{"steps", "goal"}, null, null, null)) {
                     if (cursor != null) {
@@ -100,7 +103,8 @@ public class StepCounterController {
                 XposedHelpers.log("Control center step data unavailable: " + unavailableReason);
             } else if (value != null && !readableReported) {
                 readableReported = true;
-                XposedHelpers.log(fromHealthConnect ? "Control center steps from Health Connect Xiaomi Health records"
+                if (fromWidget) XposedHelpers.log("Control center steps from authorized Xiaomi Health widget");
+                else XposedHelpers.log(fromAuthorizedSource ? "Control center steps from Health Connect Xiaomi Health records"
                         : "Control center step provider returned steps and goal");
             }
             String result = value;

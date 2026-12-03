@@ -720,6 +720,11 @@
 			android:title="@string/health_steps_title"
 			android:persistent="false" />
 
+		<Preference
+			android:key="pref_key_health_step_widget"
+			android:title="@string/health_widget_title"
+			android:persistent="false" />
+
 		<name.monwf.customiuizer.prefs.CheckBoxPreferenceEx
 			android:key="pref_key_system_cc_collapse_after_clicked"
 			android:title="@string/system_cc_collapse_after_clicked_title"

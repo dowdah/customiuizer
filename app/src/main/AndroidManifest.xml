@@ -30,6 +30,9 @@
     <uses-permission android:name="android.permission.MODIFY_DAY_NIGHT_MODE"
         tools:ignore="ProtectedPermissions" />
 
+    <uses-permission android:name="android.permission.BIND_APPWIDGET"
+        tools:ignore="ProtectedPermissions" />
+
     <application
         android:hasFragileUserData="true"
         android:hardwareAccelerated="true"
@@ -126,6 +129,11 @@
                 <action android:name="com.twofortyfouram.locale.intent.action.EDIT_SETTING"/>
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".health.XiaomiStepWidgetActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme" />
 
         <activity
             android:name=".health.HealthStepsActivity"
