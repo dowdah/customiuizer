@@ -6,15 +6,18 @@ import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
+import android.content.res.Configuration;
 import android.location.Location;
 import android.location.LocationManager;
 import android.os.Build;
+import android.os.LocaleList;
 import android.os.Message;
 import android.view.View;
 import android.widget.LinearLayout;
 
 import java.lang.reflect.Field;
 import java.security.MessageDigest;
+import java.util.Locale;
 
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam;
 import name.monwf.customiuizer.MainModule;
@@ -340,6 +343,98 @@ public final class WeatherLocationHook {
         } catch (Throwable t) {
             XposedHelpers.log(TAG + "Failed to hook DailyForecast.setData: " + t);
         }
+
+        // 9. Hook Z1.R0.o0/z0/m0 so zh-Hans-SG (and other Simplified Chinese locales) pass strict Locale.SIMPLIFIED_CHINESE checks
+        try {
+            Class<?> r0Class = XposedHelpers.findClassIfExists("Z1.R0", classLoader);
+            if (r0Class != null) {
+                ModuleHelper.findAndHookMethod(
+                    r0Class,
+                    "o0",
+                    Context.class,
+                    new MethodHook() {
+                        @Override
+                        protected void before(MethodHookParam param) {
+                            if (!isWeatherFixEnabled()) return;
+                            if (isSimplifiedChineseLocale(resolveLocale((Context) param.getArgs()[0]))) {
+                                param.returnAndSkip(true);
+                            }
+                        }
+                    }
+                );
+                ModuleHelper.findAndHookMethod(
+                    r0Class,
+                    "z0",
+                    Context.class,
+                    new MethodHook() {
+                        @Override
+                        protected void before(MethodHookParam param) {
+                            if (!isWeatherFixEnabled()) return;
+                            if (isSimplifiedChineseLocale(resolveLocale((Context) param.getArgs()[0]))) {
+                                param.returnAndSkip(true);
+                            }
+                        }
+                    }
+                );
+                ModuleHelper.findAndHookMethod(
+                    r0Class,
+                    "m0",
+                    Context.class,
+                    new MethodHook() {
+                        @Override
+                        protected void before(MethodHookParam param) {
+                            if (!isWeatherFixEnabled()) return;
+                            if (isChineseLocale(resolveLocale((Context) param.getArgs()[0]))) {
+                                param.returnAndSkip(true);
+                            }
+                        }
+                    }
+                );
+                XposedHelpers.log(TAG + "Hooked Z1.R0.o0/z0/m0 for Simplified Chinese locale compatibility");
+            }
+        } catch (Throwable t) {
+            XposedHelpers.log(TAG + "Failed to hook Z1.R0.o0/z0/m0: " + t);
+        }
+    }
+
+    static boolean isSimplifiedChineseLocale(Locale locale) {
+        if (locale == null || !"zh".equalsIgnoreCase(locale.getLanguage())) {
+            return false;
+        }
+        String script = locale.getScript();
+        if ("Hans".equalsIgnoreCase(script)) {
+            return true;
+        }
+        if ("Hant".equalsIgnoreCase(script)) {
+            return false;
+        }
+        String country = locale.getCountry();
+        return "CN".equalsIgnoreCase(country)
+            || "SG".equalsIgnoreCase(country)
+            || "MY".equalsIgnoreCase(country)
+            || country.isEmpty();
+    }
+
+    static boolean isChineseLocale(Locale locale) {
+        return locale != null && "zh".equalsIgnoreCase(locale.getLanguage());
+    }
+
+    @SuppressWarnings("deprecation")
+    private static Locale resolveLocale(Context context) {
+        if (context == null || context.getResources() == null) {
+            return null;
+        }
+        Configuration config = context.getResources().getConfiguration();
+        if (config == null) {
+            return null;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            LocaleList locales = config.getLocales();
+            if (locales != null && !locales.isEmpty()) {
+                return locales.get(0);
+            }
+        }
+        return config.locale;
     }
 
     private static boolean isWeatherFixEnabled() {
