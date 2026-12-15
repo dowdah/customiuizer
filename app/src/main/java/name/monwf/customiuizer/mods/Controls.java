@@ -697,6 +697,24 @@ public class Controls {
 		});
 	}
 
+	public static void BackTapHook(SystemServerStartingParam param) {
+		String actions = "com.miui.server.input.util.ShortCutActionsUtils";
+		ModuleHelper.findAndHookMethodSilently(actions, param.getClassLoader(), "triggerFunction",
+				String.class, String.class, Bundle.class, boolean.class, new MethodHook() {
+					@Override
+					protected void before(MethodHookParam callback) {
+						String gesture = (String) callback.getArgs()[1];
+						String key;
+						if ("back_double_tap".equals(gesture)) key = "controls_gesture_double_backtap";
+						else if ("back_triple_tap".equals(gesture)) key = "controls_gesture_triple_backtap";
+						else return;
+						if (MainModule.mPrefs.getInt(key + "_action", 1) <= 1) return;
+						Context context = (Context) XposedHelpers.getObjectField(callback.getThisObject(), "mContext");
+						if (GlobalActions.handleAction(context, key)) callback.returnAndSkip(true);
+					}
+				});
+	}
+
 	public static void PowerDoubleTapActionHook(SystemServerStartingParam lpparam) {
 		boolean dtFromVolumeDown = MainModule.mPrefs.getBoolean("controls_volumedowndt_torch");
 		final ArrayList<String> doubleTapResons = new ArrayList<String>();

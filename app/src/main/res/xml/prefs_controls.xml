@@ -41,6 +41,24 @@
 	</name.monwf.customiuizer.prefs.PreferenceCategoryEx>
 
 	<name.monwf.customiuizer.prefs.PreferenceCategoryEx
+		android:key="pref_key_controls_cat_gesture"
+		android:title="@string/controls_backtap_category">
+
+		<name.monwf.customiuizer.prefs.PreferenceEx
+			android:key="pref_key_controls_gesture_double_backtap"
+			android:title="@string/controls_gesture_double_backtap_title"
+			android:summary="@string/controls_gesture_backtap_summ"
+			miuizer:dynamic="true" />
+
+		<name.monwf.customiuizer.prefs.PreferenceEx
+			android:key="pref_key_controls_gesture_triple_backtap"
+			android:title="@string/controls_gesture_triple_backtap_title"
+			android:summary="@string/controls_gesture_backtap_summ"
+			miuizer:dynamic="true" />
+
+	</name.monwf.customiuizer.prefs.PreferenceCategoryEx>
+
+	<name.monwf.customiuizer.prefs.PreferenceCategoryEx
 		android:key="pref_key_controls_cat_power"
 		android:title="@string/controls_mods_power">
 

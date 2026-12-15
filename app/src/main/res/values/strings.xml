@@ -1032,4 +1032,15 @@
     <string name="pref_import_summary">%1$d setting(s) will change. %2$d unsupported setting(s) will be skipped.</string>
     <string name="system_netspeed_independent_title">Independent network speed</string>
     <string name="system_netspeed_independent_summary">Show network speed on the right, independently of the system indicator.</string>
+    <string name="system_fw_remember_notification_window_title">Remember notification window position</string>
+    <string name="system_fw_remember_notification_window_summ">Restore the last position of a notification opened in a floating window, separately in portrait and landscape.</string>
+    <string name="system_statusbar_disable_taptotop_title">Disable tap on the status bar to scroll to top</string>
+    <string name="system_statusbar_stock_icons_title">Use Android stock icons</string>
+    <string name="system_statusbar_stock_icons_summ">Use the Android key glyph for the VPN status icon.</string>
+    <string name="controls_backtap_category">Back tap</string>
+    <string name="controls_gesture_double_backtap_title">Double back tap</string>
+    <string name="controls_gesture_triple_backtap_title">Triple back tap</string>
+    <string name="controls_gesture_backtap_summ">Assign the corresponding gesture in system Settings first. Enable the Android framework scope and reboot.</string>
+    <string name="nuwa_vpn_key_path" translatable="false">M12.09,9C11.11,7.5 9.43,6.5 7.5,6.5C4.46,6.5 2,8.96 2,12c0,3.04 2.46,5.5 5.5,5.5c1.93,0 3.61,-1 4.59,-2.5H14v3h6v-3h2V9H12.09zM20,13h-2v3h-2v-3h-5.16c-0.43,1.44 -1.76,2.5 -3.34,2.5C5.57,15.5 4,13.93 4,12c0,-1.93 1.57,-3.5 3.5,-3.5c1.58,0 2.9,1.06 3.34,2.5H20V13z M7.5,12m-1.5,0a1.5,1.5 0,1 1,3 0a1.5,1.5 0,1 1,-3 0</string>
+    <string name="controls_gesture_backtap_unavailable">The native back tap sensor is unavailable on this device.</string>
 </resources>

@@ -1,6 +1,6 @@
 # Android 16 功能测试矩阵
 
-公开源码共登记 588 个设置入口，对应 563 个不同设置键，含子项和默认关闭项。
+公开源码共登记 595 个设置入口，对应 569 个不同设置键，含子项和默认关闭项。
 组件名含斜杠的行需要在实测时记录具体进程。现装测试版、维护版的观测结果见 [实机报告](nuwa-compatibility.md)。
 
 | 页面 | 项目 | 设置键 | 默认值 | 目标组件 | 触发及预期 | 状态 |
@@ -10,6 +10,9 @@
 | prefs_controls | 失败时不振动 | controls_fingerprintfailure | false | 系统框架 / SystemUI / 桌面（按功能） | 切换本项，复现并比较 失败时不振动 | 静态登记，待实机 |
 | prefs_controls | 成功时振动 | controls_fingerprintsuccess | 1 | 系统框架 / SystemUI / 桌面（按功能） | 切换本项，复现并比较 成功时振动 | 静态登记，待实机 |
 | prefs_controls | 忽略系统设置 | controls_fingerprintsuccess_ignore | false | 系统框架 / SystemUI / 桌面（按功能） | 切换本项，复现并比较 忽略系统设置 | 静态登记，待实机 |
+| prefs_controls | 背部轻敲 | controls_cat_gesture | — | 系统框架 / SystemUI / 桌面（按功能） | 切换本项，复现并比较 背部轻敲 | 静态登记，待实机 |
+| prefs_controls | 背部轻敲两下 | controls_gesture_double_backtap | — | 系统框架的小米快捷动作服务 | 先在系统设置指定双击动作。启用系统框架后轻敲两下，验证只执行所选动作 | 0.1.23 实机枚举到原生传感器，动作待实机 |
+| prefs_controls | 背部轻敲三下 | controls_gesture_triple_backtap | — | 系统框架的小米快捷动作服务 | 先在系统设置指定三击动作。启用系统框架后轻敲三下，验证只执行所选动作 | 0.1.23 实机枚举到原生传感器，动作待实机 |
 | prefs_controls | 电源键 | controls_cat_power | — | 系统框架 / SystemUI / 桌面（按功能） | 切换本项，复现并比较 电源键 | 静态登记，待实机 |
 | prefs_controls | 双击动作 | controls_powerdt | — | 系统框架 / SystemUI / 桌面（按功能） | 切换本项，复现并比较 双击动作 | 静态登记，待实机 |
 | prefs_controls | 快速手电筒 | controls_powerflash | false | 系统框架 / SystemUI / 桌面（按功能） | 切换本项，复现并比较 快速手电筒 | 静态登记，待实机 |
@@ -45,6 +48,7 @@
 | prefs_controls | 屏幕右下角上划动作 | controls_fsg_assist_right | — | 系统框架 / SystemUI / 桌面（按功能） | 切换本项，复现并比较 屏幕右下角上划动作 | 静态登记，待实机 |
 | prefs_controls | 屏幕两侧向内滑动并停顿 | controls_fsg_swipeandstop | — | 系统框架 / SystemUI / 桌面（按功能） | 切换本项，复现并比较 屏幕两侧向内滑动并停顿 | 静态登记，待实机 |
 | prefs_controls | 禁止振动 | controls_fsg_swipeandstop_disablevibrate | — | 系统框架 / SystemUI / 桌面（按功能） | 切换本项，复现并比较 禁止振动 | 静态登记，待实机 |
+| prefs_controls_cat | 背部轻敲 | controls_cat_gesture | — | 系统框架 / SystemUI / 桌面（按功能） | 切换本项，复现并比较 背部轻敲 | 静态登记，待实机 |
 | prefs_controls_cat | 指纹键 | controls_cat_fingerprint | — | 系统框架 / SystemUI / 桌面（按功能） | 切换本项，复现并比较 指纹键 | 静态登记，待实机 |
 | prefs_controls_cat | 电源键 | controls_cat_power | — | 系统框架 / SystemUI / 桌面（按功能） | 切换本项，复现并比较 电源键 | 静态登记，待实机 |
 | prefs_controls_cat | 音量键 | controls_cat_volume | — | 系统框架 / SystemUI / 桌面（按功能） | 切换本项，复现并比较 音量键 | 静态登记，待实机 |
@@ -52,8 +56,8 @@
 | prefs_controls_cat | 全面屏导航手势 | controls_cat_fsg | — | 系统框架 / SystemUI / 桌面（按功能） | 切换本项，复现并比较 全面屏导航手势 | 静态登记，待实机 |
 | prefs_launcher | 文件夹 | launcher_cat_folders | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 文件夹 | 静态登记，待实机 |
 | prefs_launcher | 自动关闭文件夹 | launcher_closefolders | 1 | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 自动关闭文件夹 | 静态登记，待实机 |
-| prefs_launcher | 文件夹排列数量 | launcher_folder_cols | 3 | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 文件夹排列数量 | 静态登记，待实机 |
-| prefs_launcher | 使用整个文件夹的宽度 | launcher_folderwidth | false | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 使用整个文件夹的宽度 | 静态登记，待实机 |
+| prefs_launcher | 文件夹排列数量 | launcher_folder_cols | 3 | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 文件夹排列数量 | 0.1.23 实机确认文件夹布局 Hook 加载，开关对照待实机 |
+| prefs_launcher | 使用整个文件夹的宽度 | launcher_folderwidth | false | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 使用整个文件夹的宽度 | 0.1.23 实机确认文件夹布局 Hook 加载，开关对照待实机 |
 | prefs_launcher | 应用标题 | launcher_cat_titles | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 应用标题 | 静态登记，待实机 |
 | prefs_launcher | 在底栏显示标题 | launcher_docktitles | false | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 在底栏显示标题 | 静态登记，待实机 |
 | prefs_launcher | 字体大小 | launcher_titlefontsize | 5 | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 字体大小 | 静态登记，待实机 |
@@ -64,14 +68,14 @@
 | prefs_launcher | 隐藏应用列表 | launcher_privacyapps_list | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 隐藏应用列表 | 静态登记，待实机 |
 | prefs_launcher | 禁止通过手势进入隐藏应用文件夹 | launcher_privacyapps_gest | false | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 禁止通过手势进入隐藏应用文件夹 | 静态登记，待实机 |
 | prefs_launcher | 手势 | launcher_cat_gestures | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 手势 | 静态登记，待实机 |
-| prefs_launcher | 下滑动作(单指) | launcher_swipedown | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 下滑动作(单指) | 静态登记，待实机 |
-| prefs_launcher | 下滑动作(双指) | launcher_swipedown2 | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 下滑动作(双指) | 静态登记，待实机 |
-| prefs_launcher | 上滑动作(单指) | launcher_swipeup | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 上滑动作(单指) | 静态登记，待实机 |
+| prefs_launcher | 下滑动作(单指) | launcher_swipedown | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 下滑动作(单指) | 0.1.23 实机单指下滑打开通知栏 |
+| prefs_launcher | 下滑动作(双指) | launcher_swipedown2 | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 下滑动作(双指) | 0.1.23 实机双指下滑打开控制中心 |
+| prefs_launcher | 上滑动作(单指) | launcher_swipeup | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 上滑动作(单指) | 0.1.23 实机单指上滑打开最近任务 |
 | prefs_launcher | 上滑动作(双指) | launcher_swipeup2 | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 上滑动作(双指) | 静态登记，待实机 |
 | prefs_launcher | 右滑动作 | launcher_swiperight | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 右滑动作 | 静态登记，待实机 |
 | prefs_launcher | 左滑动作 | launcher_swipeleft | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 左滑动作 | 静态登记，待实机 |
 | prefs_launcher | 摇动动作 | launcher_shake | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 摇动动作 | 静态登记，待实机 |
-| prefs_launcher | 双击动作 | launcher_doubletap | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 双击动作 | 静态登记，待实机 |
+| prefs_launcher | 双击动作 | launcher_doubletap | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 双击动作 | 0.1.23 实机记录到截屏动作广播，截屏落盘待实机 |
 | prefs_launcher | 捏动作 | launcher_pinch | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 捏动作 | 静态登记，待实机 |
 | prefs_launcher | 扩展动作 | launcher_spread | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 扩展动作 | 静态登记，待实机 |
 | prefs_launcher | 错误修复 | launcher_cat_bugfixes | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 错误修复 | 静态登记，待实机 |
@@ -94,7 +98,7 @@
 | prefs_launcher | 自动关闭应用抽屉 | launcher_closedrawer | false | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 自动关闭应用抽屉 | 静态登记，待实机 |
 | prefs_launcher | 桌面网格水平边距 | launcher_horizmargin | 0 | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 桌面网格水平边距 | 静态登记，待实机 |
 | prefs_launcher | 桌面网格顶部边距 | launcher_topmargin | 0 | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 桌面网格顶部边距 | 静态登记，待实机 |
-| prefs_launcher | Dock栏显示更多图标 | launcher_unlockhotseat | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 Dock栏显示更多图标 | 静态登记，待实机 |
+| prefs_launcher | Dock栏显示更多图标 | launcher_unlockhotseat | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 Dock栏显示更多图标 | 0.1.23 实机确认 Dock 容量 Hook 加载，增加图标待实机 |
 | prefs_launcher | Dock栏高度 | launcher_dock_height | 60 | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 Dock栏高度 | 静态登记，待实机 |
 | prefs_launcher | Dock栏底部边距 | launcher_dock_bottommargin | 0 | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 Dock栏底部边距 | 静态登记，待实机 |
 | prefs_launcher | 小部件水平间距 | launcher_horizwidgetmargin | 0 | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 小部件水平间距 | 静态登记，待实机 |
@@ -144,8 +148,10 @@
 | prefs_system | 显示电池信息 | system_statusbar_batterytempandcurrent_cat | — | SystemUI | 切换本项，复现并比较 显示电池信息 | 静态登记，待实机 |
 | prefs_system | 电量图标样式 | system_statusbar_batterystyle_cat | — | SystemUI | 切换本项，复现并比较 电量图标样式 | 静态登记，待实机 |
 | prefs_system | 电池条指示器 | system_batteryindicator_cat | — | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 电池条指示器 | 静态登记，待实机 |
-| prefs_system | 双排状态栏 | system_statusbar_dualrows | — | SystemUI | 切换本项，复现并比较 双排状态栏 | 静态登记，待实机 |
-| prefs_system | 时钟跨双排显示 | system_statusbar_dualrows_clock_span2rows | — | SystemUI | 开启 system_statusbar_dualrows 后，切换本项并比较 时钟跨双排显示 | 静态登记，待实机 |
+| prefs_system | 禁用单击状态栏回到顶部 | system_statusbar_disable_taptotop | false | SystemUI 的小米输入管理器 | 在原生支持回顶的滚动页面，对照点按状态栏 | 0.1.23 对照当前 ROM 输入接口接入，应用滚动行为待实机 |
+| prefs_system | 使用 Android 原生图标 | system_statusbar_stock_icons | false | SystemUI 的 VPN 图标资源 | VPN 正在连接时，对照原生钥匙样式和明暗主题 | 0.1.23 对照原版恢复 VPN 钥匙图标，连接场景待实机 |
+| prefs_system | 双排状态栏 | system_statusbar_dualrows | — | SystemUI | 切换本项，复现并比较 双排状态栏 | 0.1.23 实机确认组合布局显示，各模式的独立对照待实机 |
+| prefs_system | 时钟跨双排显示 | system_statusbar_dualrows_clock_span2rows | — | SystemUI | 开启 system_statusbar_dualrows 后，切换本项并比较 时钟跨双排显示 | 0.1.23 组合布局已启用跨排时钟，独立开关对照待实机 |
 | prefs_system | 全面屏设备下左侧宽度占比 | system_statusbar_dualrows_left_ratio | 4 | SystemUI | 开启 system_statusbar_dualrows 后，切换本项并比较 全面屏设备下左侧宽度占比 | 静态登记，待实机 |
 | prefs_system | 第一排水平边距 | system_statusbar_dualrows_firstrow_horizmargin | — | SystemUI | 开启 system_statusbar_dualrows 后，切换本项并比较 第一排水平边距 | 静态登记，待实机 |
 | prefs_system | 左侧间距 | system_statusbar_dualrows_firstrow_horizmargin_left | 0 | SystemUI | 开启 system_statusbar_dualrows_firstrow_horizmargin 后，切换本项并比较 左侧间距 | 静态登记，待实机 |
@@ -189,15 +195,15 @@
 | prefs_system | 移除每个应用只显示10条通知的限制 | system_morenotif | — | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 移除每个应用只显示10条通知的限制 | 静态登记，待实机 |
 | prefs_system | 着色通知卡片 | system_colorizenotifs | 1 | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 着色通知卡片 | 静态登记，待实机 |
 | prefs_system | 黑&白名单 | system_colorizenotifs_apps | — | SystemUI / 系统框架 / 系统应用（按功能） | 开启 system_colorizenotifs 后，切换本项并比较 黑&白名单 | 静态登记，待实机 |
-| prefs_system | 点击通知时以小窗打开 | system_notify_openinfw | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 点击通知时以小窗打开 | 静态登记，待实机 |
+| prefs_system | 点击通知时以小窗打开 | system_notify_openinfw | false | SystemUI 通知启动器 | 用白名单内外两个应用分别点击测试通知，核对系统任务窗口类型 | 0.1.23 实机白名单内打开小窗，名单外打开全屏 |
 | prefs_system | 启用白名单 | system_notify_openinfw_in_whitelist | false | SystemUI / 系统框架 / 系统应用（按功能） | 开启 system_notify_openinfw 后，切换本项并比较 启用白名单 | 静态登记，待实机 |
 | prefs_system | 已选应用 | system_notify_openinfw_apps | — | SystemUI / 系统框架 / 系统应用（按功能） | 开启 system_notify_openinfw 后，切换本项并比较 已选应用 | 静态登记，待实机 |
 | prefs_system | 亮屏时静音 | system_mutevisiblenotif | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 亮屏时静音 | 静态登记，待实机 |
 | prefs_system | 扩展通知菜单 | system_notifrowmenu | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 扩展通知菜单 | 静态登记，待实机 |
-| prefs_system | 展开通知 | system_expandnotifs | 1 | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 展开通知 | 静态登记，待实机 |
+| prefs_system | 展开通知 | system_expandnotifs | 1 | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 展开通知 | 0.1.23 测试应用观察到自动展开，更多渠道和折叠场景待实机 |
 | prefs_system | 黑&白名单 | system_expandnotifs_apps | — | SystemUI / 系统框架 / 系统应用（按功能） | 开启 system_expandnotifs 后，切换本项并比较 黑&白名单 | 静态登记，待实机 |
 | prefs_system | 还原简约的折叠视图 | system_minimalnotifview | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 还原简约的折叠视图 | 静态登记，待实机 |
-| prefs_system | 打开频道设置 | system_notifchannelsettings | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 打开频道设置 | 静态登记，待实机 |
+| prefs_system | 打开频道设置 | system_notifchannelsettings | false | SystemUI 通知菜单 + 系统设置 | 长按测试通知并点击设置图标，核对应用和渠道 | 0.1.23 已接入系统通知渠道入口，菜单跳转待实机 |
 | prefs_system | 控制中心 | system_cat_qs | — | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 控制中心 | 静态登记，待实机 |
 | prefs_system | 主题样式配置 | system_cc_tile_style_cat | — | SystemUI | 切换本项，复现并比较 主题样式配置 | 静态登记，待实机 |
 | prefs_system | 5G开关 | system_fivegtile | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 5G开关 | 静态登记，待实机 |
@@ -233,10 +239,11 @@
 | prefs_system | 展开通知 | system_expandheadups | 1 | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 展开通知 | 静态登记，待实机 |
 | prefs_system | 黑&白名单 | system_expandheadups_apps | — | SystemUI / 系统框架 / 系统应用（按功能） | 开启 system_expandheadups 后，切换本项并比较 黑&白名单 | 静态登记，待实机 |
 | prefs_system | 自动隐藏展开的通知 | system_betterpopups_autoclose_expanded | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 自动隐藏展开的通知 | 静态登记，待实机 |
-| prefs_system | 允许浮窗中打开 | system_betterpopups_allowfloat | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 允许浮窗中打开 | 静态登记，待实机 |
+| prefs_system | 允许浮窗中打开 | system_betterpopups_allowfloat | false | SystemUI 悬浮通知小窗管理器 | 在悬浮通知上触发下拉动作，检查配置名单与原生小窗条件 | 0.1.23 适配当前 ROM 的悬浮通知管理器，下拉待实机 |
 | prefs_system | 黑&白名单 | system_betterpopups_allowfloat_apps | — | SystemUI / 系统框架 / 系统应用（按功能） | 开启 system_betterpopups_allowfloat 后，切换本项并比较 黑&白名单 | 静态登记，待实机 |
 | prefs_system | 静音时禁止浮动通知 | system_betterpopups_disablewhenmute | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 静音时禁止浮动通知 | 静态登记，待实机 |
 | prefs_system | 浮动窗口与分屏 | system_cat_floatingwindows | — | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 浮动窗口与分屏 | 静态登记，待实机 |
+| prefs_system | 记住通知小窗位置 | system_fw_remember_notification_window | false | SystemUI + 小米小窗服务 | 拖动由通知打开的小窗，再次打开并核对位置。横竖屏各验一次 | 0.1.23 实机竖屏拖动、关闭及重开的坐标一致，横屏待实机 |
 | prefs_system | 禁用黑名单 | system_fw_noblacklist | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 禁用黑名单 | 静态登记，待实机 |
 | prefs_system | 多窗口 | system_fw_splitscreen | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 多窗口 | 静态登记，待实机 |
 | prefs_system | 应用间流转以小窗打开 | system_fw_forcein_actionsend | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 应用间流转以小窗打开 | 静态登记，待实机 |
@@ -490,15 +497,15 @@
 | prefs_system_statusbar_mobilesignal | Wi-Fi连接时也显示 | system_statusbar_mobiletype_show_wificonnected | — | SystemUI | 切换本项，复现并比较 Wi-Fi连接时也显示 | 静态登记，待实机 |
 | prefs_system_statusbar_mobilesignal | 隐藏移动网络活动指示器 | system_networkindicator_mobile | — | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 隐藏移动网络活动指示器 | 静态登记，待实机 |
 | prefs_system_statusbar_mobilesignal | 4G显示LTE图标 | system_4gtolte | — | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 4G显示LTE图标 | 静态登记，待实机 |
-| prefs_system_statusbar_mobilesignal | 移动网络类型单独显示 | system_statusbar_mobiletype_single | — | SystemUI 移动信号 | 移动数据在线；核对网标位置及重复图标 | 公开源码已处理旧容器缺失，布局待实机 |
-| prefs_system_statusbar_mobilesignal | 显示在信号左侧 | system_statusbar_mobiletype_single_atleft | — | SystemUI | 开启 system_statusbar_mobiletype_single 后，切换本项并比较 显示在信号左侧 | 静态登记，待实机 |
+| prefs_system_statusbar_mobilesignal | 移动网络类型单独显示 | system_statusbar_mobiletype_single | — | SystemUI 移动信号 | 移动数据在线；核对网标位置及重复图标 | 0.1.23 实机断开 Wi-Fi 后显示独立 5G 网标，数据卡切换待实机 |
+| prefs_system_statusbar_mobilesignal | 显示在信号左侧 | system_statusbar_mobiletype_single_atleft | — | SystemUI | 开启 system_statusbar_mobiletype_single 后，切换本项并比较 显示在信号左侧 | 0.1.23 实机确认网标视图已置于信号左侧，数据图标外观待实机 |
 | prefs_system_statusbar_mobilesignal | 自定义移动网络类型 | system_statusbar_mobile_showname |  | SystemUI | 开启 system_statusbar_mobiletype_single 后，切换本项并比较 自定义移动网络类型 | 静态登记，待实机 |
 | prefs_system_statusbar_mobilesignal | 字体大小 | system_statusbar_mobiletype_single_fontsize | 27 | SystemUI | 开启 system_statusbar_mobiletype_single 后，切换本项并比较 字体大小 | 静态登记，待实机 |
 | prefs_system_statusbar_mobilesignal | 加粗 | system_statusbar_mobiletype_single_bold | false | SystemUI | 开启 system_statusbar_mobiletype_single 后，切换本项并比较 加粗 | 静态登记，待实机 |
 | prefs_system_statusbar_mobilesignal | 左侧间距 | system_statusbar_mobiletype_single_leftmargin | 7 | SystemUI | 开启 system_statusbar_mobiletype_single 后，切换本项并比较 左侧间距 | 静态登记，待实机 |
 | prefs_system_statusbar_mobilesignal | 右侧间距 | system_statusbar_mobiletype_single_rightmargin | 0 | SystemUI | 开启 system_statusbar_mobiletype_single 后，切换本项并比较 右侧间距 | 静态登记，待实机 |
 | prefs_system_statusbar_mobilesignal | 上下偏移量 | system_statusbar_mobiletype_single_verticaloffset | 8 | SystemUI | 开启 system_statusbar_mobiletype_single 后，切换本项并比较 上下偏移量 | 静态登记，待实机 |
-| prefs_system_statusbar_mobilesignal | 双排信号栏 | system_statusbar_dualsimin2rows | false | SystemUI 移动信号 | 双卡在线；核对两路信号样式及数据卡切换 | 静态登记，待实机 |
+| prefs_system_statusbar_mobilesignal | 双排信号栏 | system_statusbar_dualsimin2rows | false | SystemUI 移动信号 | 双卡在线；核对两路信号样式及数据卡切换 | 0.1.23 实机确认双卡渲染挂载，数据卡切换待实机 |
 | prefs_system_statusbar_mobilesignal | 图标样式 | system_statusbar_dualsimin2rows_style |  | SystemUI | 开启 system_statusbar_dualsimin2rows 后，切换本项并比较 图标样式 | 静态登记，待实机 |
 | prefs_system_statusbar_mobilesignal | 图标缩放 | system_statusbar_dualsimin2rows_scale | 10 | SystemUI | 开启 system_statusbar_dualsimin2rows 后，切换本项并比较 图标缩放 | 静态登记，待实机 |
 | prefs_system_statusbar_mobilesignal | 左侧间距 | system_statusbar_dualsimin2rows_leftmargin | 0 | SystemUI | 开启 system_statusbar_dualsimin2rows 后，切换本项并比较 左侧间距 | 静态登记，待实机 |

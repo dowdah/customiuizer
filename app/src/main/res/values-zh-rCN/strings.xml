@@ -999,4 +999,14 @@
     <string name="pref_import_summary">将修改 %1$d 项设置并跳过 %2$d 项不支持的设置。</string>
     <string name="system_netspeed_independent_title">米客网速指示器</string>
     <string name="system_netspeed_independent_summary">在状态栏右侧显示独立网速，可关闭系统自带网速。</string>
+    <string name="system_fw_remember_notification_window_title">记住通知小窗位置</string>
+    <string name="system_fw_remember_notification_window_summ">分别记录竖屏和横屏的通知小窗位置，下次以小窗打开时恢复。</string>
+    <string name="system_statusbar_disable_taptotop_title">禁用单击状态栏回到顶部</string>
+    <string name="system_statusbar_stock_icons_title">使用 Android 原生图标</string>
+    <string name="system_statusbar_stock_icons_summ">VPN 状态图标使用 Android 原生钥匙样式。</string>
+    <string name="controls_backtap_category">背部轻敲</string>
+    <string name="controls_gesture_double_backtap_title">背部轻敲两下</string>
+    <string name="controls_gesture_triple_backtap_title">背部轻敲三下</string>
+    <string name="controls_gesture_backtap_summ">先在系统设置中为对应的背部轻敲指定动作，再启用系统框架作用域并重启。</string>
+    <string name="controls_gesture_backtap_unavailable">当前设备无法使用 ROM 的原生背部轻敲传感器。</string>
 </resources>

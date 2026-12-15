@@ -7,6 +7,7 @@ import static name.monwf.customiuizer.mods.utils.XposedHelpers.findMethodExact;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.ActivityManager;
+import android.app.BroadcastOptions;
 import android.app.ActivityManager.RecentTaskInfo;
 import android.app.Instrumentation;
 import android.app.NotificationManager;
@@ -18,6 +19,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.content.pm.ApplicationInfo;
 import android.content.res.Resources;
 import android.hardware.input.InputManager;
 import android.media.AudioManager;
@@ -47,6 +49,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import io.github.libxposed.api.XposedInterface;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHookParam;
@@ -68,6 +71,15 @@ public class GlobalActions {
     public static final String ACTION_PREFIX = Helpers.modulePkg + ".mods.action.";
     public static final String EVENT_PREFIX = Helpers.modulePkg + ".mods.event.";
     private static final String CONTROL_PERMISSION = Helpers.modulePkg + ".permission.CONTROL";
+
+    private static final String LAUNCHER_PACKAGE = "com.miui.home";
+    private static final String LAUNCHER_ACTION_PREFIX = ACTION_PREFIX + "launcher.";
+    private static final Set<String> LAUNCHER_ACTIONS = Set.of(
+            "ExpandNotifications", "ExpandSettings", "OpenRecents", "TakeScreenshot", "LockDevice", "GoToSleep",
+            "OpenPowerMenu", "ClearMemory", "GoBack", "VolumeUp", "VolumeDown", "SwitchOneHanded",
+            "ClearNotifications", "ScrollToTop", "FloatingWindow", "ToggleGPS", "ToggleHotspot", "ToggleZenMode",
+            "ToggleFlashlight", "ToggleNightMode", "ToggleWiFi", "ToggleBluetooth", "ToggleNFC",
+            "ToggleSoundProfile", "ToggleAutoRotation", "ToggleMobileData");
 
     public static boolean handleAction(Context context, String key) {
         return handleAction(context, key, false);
@@ -218,26 +230,13 @@ public class GlobalActions {
                 }
 
                 else if (action.equals(ACTION_PREFIX + "ExpandNotifications")) {
-                    Object mStatusBar = ModuleHelper.getDepInstance(context.getClassLoader(), "com.android.systemui.statusbar.phone.CentralSurfaces");
-                    Object callbacks = XposedHelpers.getObjectField(mStatusBar, "mCommandQueueCallbacks");
-                    XposedHelpers.callMethod(callbacks, "animateExpandNotificationsPanel");
+                    Object statusBar = context.getSystemService("statusbar");
+                    if (statusBar != null) XposedHelpers.callMethod(statusBar, "expandNotificationsPanel");
                 }
 
                 else if (action.equals(ACTION_PREFIX + "ExpandSettings")) {
-                    Object mStatusBar = ModuleHelper.getDepInstance(context.getClassLoader(), "com.android.systemui.statusbar.phone.CentralSurfaces");
-//                    Object mControlCenterController = XposedHelpers.getObjectField(mStatusBar, "mControlCenterController");
-//                    boolean isUseControlCenter = (boolean)ModuleHelper.getObjectFieldByPath(mControlCenterController, "useControlCenterObserver.useControlCenter");
-//                    if (isUseControlCenter) {
-//                        Object controlCenter = XposedHelpers.getObjectField(mControlCenterController, "controlCenter");
-//                        if (!((boolean)XposedHelpers.callMethod(controlCenter, "getExpanded"))) {
-//                            XposedHelpers.callMethod(controlCenter, "expand", true);
-//                        }
-//                        else
-//                            XposedHelpers.callMethod(controlCenter, "collapse", true);
-//                        return;
-//                    }
-                    Object callbacks = XposedHelpers.getObjectField(mStatusBar, "mCommandQueueCallbacks");
-                    XposedHelpers.callMethod(callbacks, "animateExpandSettingsPanel", "");
+                    Object statusBar = context.getSystemService("statusbar");
+                    if (statusBar != null) XposedHelpers.callMethod(statusBar, "expandSettingsPanel", "");
                 }
 
                 else if (action.equals(ACTION_PREFIX + "OpenRecents")) {
@@ -657,6 +656,7 @@ public class GlobalActions {
                 intentfilter.addAction(ACTION_PREFIX + "SaveLastMusicPausedTime");
 
                 mContext.registerReceiver(mSBReceiver, intentfilter, CONTROL_PERMISSION, null, Context.RECEIVER_EXPORTED);
+                registerLauncherActions(mContext);
             }
         });
 
@@ -881,9 +881,39 @@ public class GlobalActions {
         }
     }
 
+    private static void registerLauncherActions(Context context) {
+        ApplicationInfo launcher;
+        try {
+            launcher = context.getPackageManager().getApplicationInfo(LAUNCHER_PACKAGE, 0);
+        } catch (PackageManager.NameNotFoundException e) {
+            return;
+        }
+        if ((launcher.flags & ApplicationInfo.FLAG_SYSTEM) == 0) return;
+        IntentFilter filter = new IntentFilter();
+        for (String action : LAUNCHER_ACTIONS) filter.addAction(LAUNCHER_ACTION_PREFIX + action);
+        context.registerReceiver(new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context receiverContext, Intent intent) {
+                String action = intent.getAction();
+                if (getSentFromUid() != launcher.uid || !LAUNCHER_PACKAGE.equals(getSentFromPackage())
+                        || action == null || !action.startsWith(LAUNCHER_ACTION_PREFIX)) return;
+                String command = action.substring(LAUNCHER_ACTION_PREFIX.length());
+                if (LAUNCHER_ACTIONS.contains(command)) {
+                    // Pass only the known action to the existing SystemUI dispatcher.
+                    mSBReceiver.onReceive(receiverContext, new Intent(ACTION_PREFIX + command));
+                }
+            }
+        }, filter, Context.RECEIVER_EXPORTED);
+    }
+
     public static boolean commonSendAction(Context context, String action) {
         try {
-            context.sendBroadcast(new Intent(ACTION_PREFIX + action));
+            if (LAUNCHER_PACKAGE.equals(context.getPackageName()) && LAUNCHER_ACTIONS.contains(action)) {
+                Intent intent = new Intent(LAUNCHER_ACTION_PREFIX + action).setPackage("com.android.systemui");
+                context.sendBroadcast(intent, null, BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle());
+            } else {
+                context.sendBroadcast(new Intent(ACTION_PREFIX + action));
+            }
             return true;
         } catch (Throwable t) {
             XposedHelpers.log(t);
@@ -911,8 +941,7 @@ public class GlobalActions {
                     return false;
                 }
             }
-            context.sendBroadcast(new Intent(ACTION_PREFIX + "Toggle" + whatStr));
-            return true;
+            return commonSendAction(context, "Toggle" + whatStr);
         } catch (Throwable t) {
             XposedHelpers.log(t);
             return false;

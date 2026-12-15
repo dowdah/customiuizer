@@ -167,6 +167,11 @@ public class SystemUI {
         if (MainModule.mPrefs.getBoolean("system_taptounlock")) {
             MainModule.resHooks.setResReplacement("com.android.systemui", "string", "default_lockscreen_unlock_hint_text", R.string.system_taptounlock_title);
         }
+        if (MainModule.mPrefs.getBoolean("system_statusbar_stock_icons")) {
+            MainModule.resHooks.setResReplacement("com.android.systemui", "drawable", "stat_sys_vpn", R.drawable.nuwa_vpn_key_light);
+            MainModule.resHooks.setResReplacement("com.android.systemui", "drawable", "stat_sys_vpn_darkmode", R.drawable.nuwa_vpn_key_dark);
+            MainModule.resHooks.setResReplacement("com.android.systemui", "drawable", "stat_sys_vpn_tint", R.drawable.nuwa_vpn_key_tint);
+        }
         int userActivityTimeout = MainModule.mPrefs.getInt("system_lstimeout", 3);
         if (userActivityTimeout > 3) {
             MainModule.resHooks.setThemeValueReplacement("com.android.systemui", "integer", "config_lockScreenDisplayTimeout", userActivityTimeout * 1000);
@@ -871,173 +876,143 @@ public class SystemUI {
     }
 
     public static void DualRowsStatusbarHook(PackageReadyParam lpparam) {
-        ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.phone.MiuiPhoneStatusBarView", lpparam.getClassLoader(), "onFinishInflate", new MethodHook() {
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                int firstRowLeftPadding = 0;
-                int firstRowRightPadding = 0;
-                if (MainModule.mPrefs.getBoolean("system_statusbar_dualrows_firstrow_horizmargin")) {
-                    firstRowLeftPadding = MainModule.mPrefs.getInt("system_statusbar_dualrows_firstrow_horizmargin_left", 0);
-                    firstRowRightPadding = MainModule.mPrefs.getInt("system_statusbar_dualrows_firstrow_horizmargin_right", 0);
-                }
-                boolean clock2Rows = MainModule.mPrefs.getBoolean("system_statusbar_dualrows_clock_span2rows");
-                FrameLayout sbView = (FrameLayout) param.getThisObject();
-                Context mContext = sbView.getContext();
-                LinearLayout leftContainer = (LinearLayout) XposedHelpers.getObjectField(sbView, "mStatusBarLeftContainer");
-                leftContainer.setTag("mStatusBarLeftContainer");
-                LinearLayout statusBarcontents = (LinearLayout) leftContainer.getParent();
-                LinearLayout leftLayout = new LinearLayout(mContext);
-                LinearLayout rightLayout = new LinearLayout(mContext);
-                statusBarcontents.addView(leftLayout, 0);
-                statusBarcontents.addView(rightLayout);
-                LinearLayout leftGroup;
-
-                if (clock2Rows) {
-                    TextView mMiuiClock = (TextView) XposedHelpers.getObjectField(sbView, "mClock");
-                    leftContainer.removeView(mMiuiClock);
-                    leftGroup = new LinearLayout(mContext);
-                    leftLayout.addView(mMiuiClock);
-                    leftLayout.addView(leftGroup);
-                    leftLayout.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-                    LinearLayout.LayoutParams groupLp = new LinearLayout.LayoutParams(0, -1, 1);
-                    leftGroup.setLayoutParams(groupLp);
-                }
-                else {
-                    leftGroup = leftLayout;
-                    if (firstRowLeftPadding > 0) {
-                        leftContainer.setPaddingRelative(firstRowLeftPadding, 0, 0, 0);
-                    }
-                }
-                statusBarcontents.removeView(leftContainer);
-                leftGroup.addView(leftContainer);
-                LinearLayout secondLeft = new LinearLayout(mContext);
-                leftGroup.addView(secondLeft);
-                leftLayout.setId(leftContainer.getId());
-                leftContainer.setId(View.NO_ID);
-                XposedHelpers.setObjectField(sbView, "mStatusBarLeftContainer", leftLayout);
-
-                ViewGroup rightContainer = (ViewGroup) XposedHelpers.getObjectField(param.getThisObject(), "mSystemIconArea");
-                View mFullscreenStatusBarNotificationIconArea = (View) XposedHelpers.getObjectField(param.getThisObject(), "mFullscreenStatusBarNotificationIconArea");
-                rightContainer.removeView(mFullscreenStatusBarNotificationIconArea);
-                secondLeft.addView(mFullscreenStatusBarNotificationIconArea);
-                View mDripStatusBarNotificationIconArea = (View) XposedHelpers.getObjectField(param.getThisObject(), "mDripStatusBarNotificationIconArea");
-                leftContainer.removeView(mDripStatusBarNotificationIconArea);
-                secondLeft.addView(mDripStatusBarNotificationIconArea);
-
-                leftGroup.setOrientation(LinearLayout.VERTICAL);
-                LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(-1, 0, 1);
-                leftContainer.setLayoutParams(leftLp);
-                secondLeft.setLayoutParams(leftLp);
-                secondLeft.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-
-                XposedHelpers.setObjectField(param.getThisObject(), "mSystemIconArea", rightLayout);
-                LinearLayout firstRight = new LinearLayout(mContext);
-                rightLayout.addView(firstRight);
-                firstRight.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-                if (firstRowRightPadding > 0) {
-                    firstRight.setPaddingRelative(0, 0, firstRowRightPadding, 0);
-                }
-                LinearLayout secondRight = new LinearLayout(mContext);
-                rightLayout.addView(secondRight);
-                secondRight.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-
-                rightLayout.setOrientation(LinearLayout.VERTICAL);
-                LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(-1, 0, 1);
-                firstRight.setLayoutParams(rightLp);
-                secondRight.setLayoutParams(rightLp);
-
-                int rightChildCount = rightContainer.getChildCount();
-                for (int i = rightChildCount - 1; i >= 0; i--) {
-                    View child = rightContainer.getChildAt(i);
-                    rightContainer.removeView(child);
-                    firstRight.addView(child, 0);
-                }
-
-                int resSystemIconsId = sbView.getResources().getIdentifier("system_icons", "id", lpparam.getPackageName());
-                rightLayout.setId(resSystemIconsId);
-
-                boolean showBatteryDetail = MainModule.mPrefs.getBoolean("system_statusbar_batterytempandcurrent");
-                boolean showDeviceTemp = MainModule.mPrefs.getBoolean("system_statusbar_showdevicetemperature");
-                boolean batteryAtRight = showBatteryDetail && MainModule.mPrefs.getBoolean("system_statusbar_batterytempandcurrent_atright");
-                boolean tempAtRight = showDeviceTemp && MainModule.mPrefs.getBoolean("system_statusbar_showdevicetemperature_atright");
-                if (batteryAtRight) addTelemetryText(secondRight, 0, true);
-                if (tempAtRight) addTelemetryText(secondRight, secondRight.getChildCount(), false);
-
-                statusBarcontents.removeView(rightContainer);
-
-                XposedHelpers.setAdditionalInstanceField(param.getThisObject(), "leftLayout", leftLayout);
-                XposedHelpers.setAdditionalInstanceField(param.getThisObject(), "rightLayout", rightLayout);
-
-                if (!MainModule.mPrefs.getBoolean("system_netspeed_independent")
-                        && MainModule.mPrefs.getBoolean("system_statusbar_netspeed_atsecondrow")) {
-                    ModuleHelper.hookAllMethods("com.android.systemui.statusbar.phone.ui.StatusBarIconControllerImpl", lpparam.getClassLoader(), "setNetworkSpeedIcon", new MethodHook() {
-                        View networkSpeedView = null;
+        boolean nativeSpeedAtSecondRow = !MainModule.mPrefs.getBoolean("system_netspeed_independent")
+                && MainModule.mPrefs.getBoolean("system_statusbar_netspeed_atsecondrow");
+        Set<View> speedViews = Collections.newSetFromMap(new WeakHashMap<>());
+        if (nativeSpeedAtSecondRow) {
+            ModuleHelper.hookAllMethodsSilently("com.android.systemui.statusbar.phone.ui.StatusBarIconControllerImpl",
+                    lpparam.getClassLoader(), "setNetworkSpeedIcon", new MethodHook() {
                         @Override
-                        protected void after(MethodHookParam param) throws Throwable {
-                            Object networkSpeedState = param.getArgs()[0];
-                            if (networkSpeedView == null) {
-                                Context mContext = secondRight.getContext();
-                                int layoutResId = mContext.getResources().getIdentifier("network_speed", "layout", "com.android.systemui");
-                                networkSpeedView = LayoutInflater.from(mContext).inflate(layoutResId, (ViewGroup) null);
-                                secondRight.addView(networkSpeedView, 0, new LinearLayout.LayoutParams(-2, -2));
-                                Object DarkIconDispatcher = ModuleHelper.getDepInstance(lpparam.getClassLoader(), "com.android.systemui.plugins.DarkIconDispatcher");
-                                XposedHelpers.callMethod(DarkIconDispatcher, "addDarkReceiver", networkSpeedView);
-                            }
-                            if (networkSpeedView != null) {
-                                XposedHelpers.callMethod(networkSpeedView, "setBlocked", false);
-                                XposedHelpers.callMethod(networkSpeedView, "setNetworkSpeed",
-                                    XposedHelpers.getObjectField(networkSpeedState, "networkSpeedNumber"),
-                                    XposedHelpers.getObjectField(networkSpeedState, "networkSpeedUnit")
-                                );
-                                XposedHelpers.callMethod(networkSpeedView, "setVisibilityByController",
-                                    XposedHelpers.getObjectField(networkSpeedState, "visible")
-                                );
+                        protected void after(MethodHookParam param) {
+                            Object state = param.getArgs()[0];
+                            if (state == null) return;
+                            for (View view : new ArrayList<>(speedViews)) {
+                                XposedHelpers.callMethod(view, "setBlocked", false);
+                                XposedHelpers.callMethod(view, "setNetworkSpeed",
+                                        XposedHelpers.getObjectField(state, "networkSpeedNumber"),
+                                        XposedHelpers.getObjectField(state, "networkSpeedUnit"));
+                                XposedHelpers.callMethod(view, "setVisibilityByController",
+                                        XposedHelpers.getBooleanField(state, "visible"));
                             }
                         }
                     });
+        }
+        String statusBarClass = "com.android.systemui.statusbar.phone.MiuiPhoneStatusBarView";
+        ModuleHelper.findAndHookMethod(statusBarClass, lpparam.getClassLoader(), "onFinishInflate", new MethodHook() {
+            @Override
+            protected void after(MethodHookParam param) {
+                if (!(param.getThisObject() instanceof View bar)
+                        || XposedHelpers.getAdditionalInstanceField(bar, "nuwaDualRows") != null
+                        || !(findStatusBarView(bar, "phone_status_bar_left_container") instanceof LinearLayout left)
+                        || !(findStatusBarView(bar, "system_icon_area") instanceof ViewGroup right)
+                        || !(right.getParent() instanceof LinearLayout contents)
+                        || !(right.getLayoutParams() instanceof LinearLayout.LayoutParams rightParams)) return;
+                View clock = findStatusBarView(left, "clock");
+                View drip = findStatusBarView(left, "notification_icon_area");
+                View full = findStatusBarView(bar, "fullscreen_notification_icon_area");
+                if (clock == null || drip == null || full == null || !(full.getParent() instanceof ViewGroup fullParent)
+                        || drip.getParent() != left) return;
+
+                Context context = bar.getContext();
+                boolean span = MainModule.mPrefs.getBoolean("system_statusbar_dualrows_clock_span2rows");
+                LinearLayout firstLeft = new LinearLayout(context);
+                firstLeft.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                firstLeft.setTag("mStatusBarLeftContainer");
+                LinearLayout secondLeft = new LinearLayout(context);
+                secondLeft.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                boolean padding = MainModule.mPrefs.getBoolean("system_statusbar_dualrows_firstrow_horizmargin");
+                if (padding) {
+                    firstLeft.setPaddingRelative((int) Helpers.dp2px(MainModule.mPrefs
+                            .getInt("system_statusbar_dualrows_firstrow_horizmargin_left", 0)), 0, 0, 0);
                 }
+                left.removeView(drip);
+                int oldFullPosition = fullParent.indexOfChild(full);
+                ViewGroup.LayoutParams oldFullParams = full.getLayoutParams();
+                fullParent.removeView(full);
+                if (XposedHelpers.findFieldIfExists(fullParent.getClass(), "mNotificationIcons") != null) {
+                    FrameLayout placeholder = new FrameLayout(context);
+                    placeholder.setVisibility(View.GONE);
+                    fullParent.addView(placeholder, oldFullPosition, oldFullParams);
+                    XposedHelpers.setObjectField(fullParent, "mNotificationIcons", placeholder);
+                }
+                secondLeft.addView(drip, new LinearLayout.LayoutParams(-2, -1));
+                secondLeft.addView(full, new LinearLayout.LayoutParams(-2, -1));
+                while (left.getChildCount() > 0) {
+                    View child = left.getChildAt(0);
+                    ViewGroup.LayoutParams params = child.getLayoutParams();
+                    left.removeViewAt(0);
+                    if (!span || child != clock) firstLeft.addView(child, params);
+                }
+                LinearLayout leftRows = span ? new LinearLayout(context) : left;
+                leftRows.setOrientation(LinearLayout.VERTICAL);
+                leftRows.setClipChildren(false);
+                leftRows.addView(firstLeft, new LinearLayout.LayoutParams(-1, 0, 1));
+                leftRows.addView(secondLeft, new LinearLayout.LayoutParams(-1, 0, 1));
+                if (span) {
+                    left.setOrientation(LinearLayout.HORIZONTAL);
+                    left.setGravity(Gravity.CENTER_VERTICAL);
+                    left.addView(clock, new LinearLayout.LayoutParams(-2, -1));
+                    left.addView(leftRows, new LinearLayout.LayoutParams(0, -1, 1));
+                }
+
+                int index = contents.indexOfChild(right);
+                contents.removeView(right);
+                LinearLayout rightRows = new LinearLayout(context);
+                rightRows.setOrientation(LinearLayout.VERTICAL);
+                rightRows.setGravity(Gravity.END);
+                rightRows.setClipChildren(false);
+                contents.addView(rightRows, index, new LinearLayout.LayoutParams(rightParams));
+                rightRows.addView(right, new LinearLayout.LayoutParams(-1, 0, 1));
+                if (padding) {
+                    right.setPaddingRelative(right.getPaddingStart(), right.getPaddingTop(),
+                            (int) Helpers.dp2px(MainModule.mPrefs.getInt("system_statusbar_dualrows_firstrow_horizmargin_right", 0)),
+                            right.getPaddingBottom());
+                }
+                LinearLayout secondRight = new LinearLayout(context);
+                secondRight.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+                rightRows.addView(secondRight, new LinearLayout.LayoutParams(-1, 0, 1));
+                if (MainModule.mPrefs.getBoolean("system_statusbar_batterytempandcurrent")
+                        && MainModule.mPrefs.getBoolean("system_statusbar_batterytempandcurrent_atright")) {
+                    addTelemetryText(secondRight, secondRight.getChildCount(), true);
+                }
+                if (MainModule.mPrefs.getBoolean("system_statusbar_showdevicetemperature")
+                        && MainModule.mPrefs.getBoolean("system_statusbar_showdevicetemperature_atright")) {
+                    addTelemetryText(secondRight, secondRight.getChildCount(), false);
+                }
+                if (nativeSpeedAtSecondRow) {
+                    int layout = bar.getResources().getIdentifier("network_speed", "layout", "com.android.systemui");
+                    if (layout != 0) {
+                        View speed = LayoutInflater.from(context).inflate(layout, secondRight, false);
+                        secondRight.addView(speed, 0);
+                        speed.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                            @Override
+                            public void onViewAttachedToWindow(View view) {
+                                speedViews.add(view);
+                            }
+
+                            @Override
+                            public void onViewDetachedFromWindow(View view) {
+                                speedViews.remove(view);
+                            }
+                        });
+                    }
+                }
+                XposedHelpers.setObjectField(bar, "mSystemIconArea", rightRows);
+                XposedHelpers.setAdditionalInstanceField(bar, "nuwaDualRows", rightRows);
+                XposedHelpers.log("Nuwa dual-row status bar attached");
             }
         });
-
-        ModuleHelper.hookAllMethods("com.android.systemui.statusbar.phone.MiuiPhoneStatusBarView", lpparam.getClassLoader(), "updateCutoutLocation", new MethodHook(-1000) {
+        ModuleHelper.hookAllMethodsSilently(statusBarClass, lpparam.getClassLoader(), "updateCutoutLocation", new MethodHook() {
             @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                int mCurrentStatusBarType = (int) XposedHelpers.getObjectField(param.getThisObject(), "mCurrentStatusBarType");
-                LinearLayout leftLayout = (LinearLayout) XposedHelpers.getAdditionalInstanceField(param.getThisObject(), "leftLayout");
-                LinearLayout rightLayout = (LinearLayout) XposedHelpers.getAdditionalInstanceField(param.getThisObject(), "rightLayout");
-
-                if (mCurrentStatusBarType == 0) {
-                    int leftWidth = MainModule.mPrefs.getInt("system_statusbar_dualrows_left_ratio", 4);
-                    LinearLayout.LayoutParams leftLayoutLp = new LinearLayout.LayoutParams(0, -1, leftWidth);
-                    leftLayout.setLayoutParams(leftLayoutLp);
-                    LinearLayout.LayoutParams rightLayoutLp = new LinearLayout.LayoutParams(0, -1, 10 - leftWidth);
-                    rightLayout.setLayoutParams(rightLayoutLp);
-                }
-                else {
-                    LinearLayout.LayoutParams leftLayoutLp = new LinearLayout.LayoutParams(0, -1, 1);
-                    leftLayout.setLayoutParams(leftLayoutLp);
-                    LinearLayout.LayoutParams rightLayoutLp = new LinearLayout.LayoutParams(0, -1, 1);
-                    rightLayout.setLayoutParams(rightLayoutLp);
-                }
-            }
-        });
-        ModuleHelper.findAndHookMethod("com.android.systemui.controlcenter.shade.ControlCenterHeaderExpandController", lpparam.getClassLoader(), "updateLocation", new MethodHook() {
-            @Override
-            protected void after(MethodHookParam param) throws Throwable {
-                int[] realStatusBarLocation = (int[]) XposedHelpers.getObjectField(param.getThisObject(), "realStatusBarLocation");
-                int[] normalControlStatusIconsLocation = (int[]) XposedHelpers.getObjectField(param.getThisObject(), "normalControlStatusIconsLocation");
-                View realStatusIcons = (View) XposedHelpers.getObjectField(param.getThisObject(), "realStatusIcons");
-                Object headerController = XposedHelpers.getObjectField(param.getThisObject(), "headerController");
-                Object combinedHeaderController = XposedHelpers.callMethod(headerController, "get");
-                View controlCenterStatusIcons = (View) XposedHelpers.getObjectField(combinedHeaderController, "controlCenterStatusIcons");
-                if (realStatusIcons == null || controlCenterStatusIcons == null) {
-                    return;
-                }
-                int normalControlStatusBarTranslationY = XposedHelpers.getIntField(param.getThisObject(), "normalControlStatusBarTranslationY");
-                int fiexedNormalControlStatusBarTranslationY = (realStatusIcons.getHeight() / 2 + realStatusBarLocation[1]) - (controlCenterStatusIcons.getHeight() / 2 + normalControlStatusIconsLocation[1]);
-                if (normalControlStatusBarTranslationY != fiexedNormalControlStatusBarTranslationY) {
-                    XposedHelpers.setObjectField(param.getThisObject(), "normalControlStatusBarTranslationY", fiexedNormalControlStatusBarTranslationY);
-                }
+            protected void after(MethodHookParam param) {
+                if (!(param.getThisObject() instanceof View bar)
+                        || !(XposedHelpers.getAdditionalInstanceField(bar, "nuwaDualRows") instanceof View right)
+                        || findStatusBarView(bar, "phone_status_bar_left_container") == null
+                        || XposedHelpers.getIntField(bar, "mCurrentStatusBarType") != 0) return;
+                int leftWidth = Math.max(1, Math.min(9, MainModule.mPrefs.getInt("system_statusbar_dualrows_left_ratio", 4)));
+                findStatusBarView(bar, "phone_status_bar_left_container")
+                        .setLayoutParams(new LinearLayout.LayoutParams(0, -1, leftWidth));
+                right.setLayoutParams(new LinearLayout.LayoutParams(0, -1, 10 - leftWidth));
             }
         });
     }
@@ -1241,265 +1216,6 @@ public class SystemUI {
                 }
             }
         });
-    }
-
-    public static void DualRowSignalHook(PackageReadyParam lpparam) {
-        final int SUBMOBILE_ID = ResourceHooks.getFakeResId("sub_mobile_signal");
-        boolean mobileTypeSingle = MainModule.mPrefs.getBoolean("system_statusbar_mobiletype_single");
-        if (!mobileTypeSingle) {
-            MainModule.resHooks.setThemeValueReplacement("com.android.systemui", "dimen", "status_bar_mobile_type_half_to_top_distance", 3);
-            MainModule.resHooks.setThemeValueReplacement("com.android.systemui", "dimen", "status_bar_mobile_left_inout_over_strength", 0);
-            MainModule.resHooks.setThemeValueReplacement("com.android.systemui", "dimen", "status_bar_mobile_type_middle_to_strength_start", -0.4f);
-        }
-
-        HashMap<String, Integer> lightIconName2IdMap = new HashMap<String, Integer>();
-        SparseIntArray signalResToLevelMap = new SparseIntArray();
-        String selectedIconStyle = MainModule.mPrefs.getString("system_statusbar_dualsimin2rows_style", "");
-        Class<?> IconsClass = findClass("com.android.systemui.statusbar.Icons", lpparam.getClassLoader());
-        ModuleHelper.findAndHookMethod("com.android.systemui.SystemUIApplication", lpparam.getClassLoader(), "onCreate", new MethodHook() {
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                Context mContext = (Context) XposedHelpers.callMethod(param.getThisObject(), "getApplicationContext");
-                Resources modRes = ModuleHelper.getModuleRes(mContext);
-                String styleSuffix = !selectedIconStyle.isEmpty() ? ("_" + selectedIconStyle) : "";
-                Map sTintIconMap = (Map) XposedHelpers.getStaticObjectField(IconsClass, "sTintIconMap");
-                Map sDarkIconMap = (Map) XposedHelpers.getStaticObjectField(IconsClass, "sDarkIconMap");
-                for (int slot = 1; slot <= 2; slot++) {
-                    for (int lvl = 0; lvl <= 5; lvl++) {
-                        if (!selectedIconStyle.equals("theme")) {
-                            String dualIconResName = "statusbar_signal_" + slot + "_" + lvl + styleSuffix;
-                            int iconResId = modRes.getIdentifier(dualIconResName, "drawable", Helpers.modulePkg);
-                            int lightIconResId = MainModule.resHooks.addFakeResource(dualIconResName, iconResId, "drawable");
-                            lightIconName2IdMap.put(dualIconResName, lightIconResId);
-                            dualIconResName = "statusbar_signal_" + slot + "_" + lvl + "_dark" + styleSuffix;
-                            iconResId = modRes.getIdentifier(dualIconResName, "drawable", Helpers.modulePkg);
-                            int darkIconResId = MainModule.resHooks.addFakeResource(dualIconResName, iconResId, "drawable");
-                            sDarkIconMap.put(Integer.valueOf(lightIconResId), Integer.valueOf(darkIconResId));
-                            dualIconResName = "statusbar_signal_" + slot + "_" + lvl + "_tint" + styleSuffix;
-                            iconResId = modRes.getIdentifier(dualIconResName, "drawable", Helpers.modulePkg);
-                            int tintIconResId = MainModule.resHooks.addFakeResource(dualIconResName, iconResId, "drawable");
-                            sTintIconMap.put(Integer.valueOf(lightIconResId), Integer.valueOf(tintIconResId));
-                        }
-                        else {
-                            String dualIconResName = "statusbar_signal_" + slot + "_" + lvl + styleSuffix;
-                            int iconResId = modRes.getIdentifier(dualIconResName, "drawable", Helpers.modulePkg);
-                            int lightIconResId = MainModule.resHooks.addFakeResource(dualIconResName, iconResId, "drawable");
-                            lightIconName2IdMap.put(dualIconResName, lightIconResId);
-                            dualIconResName = "statusbar_signal_" + slot + "_" + lvl + "_dark" + styleSuffix;
-                            iconResId = modRes.getIdentifier(dualIconResName, "drawable", Helpers.modulePkg);
-                            int darkIconResId = MainModule.resHooks.addFakeResource(dualIconResName, iconResId, "drawable");
-                            sDarkIconMap.put(Integer.valueOf(lightIconResId), Integer.valueOf(darkIconResId));
-                        }
-                    }
-                }
-                Resources res = mContext.getResources();
-                signalResToLevelMap.put(res.getIdentifier("stat_sys_signal_0", "drawable", lpparam.getPackageName()), 0);
-                signalResToLevelMap.put(res.getIdentifier("stat_sys_signal_1", "drawable", lpparam.getPackageName()), 1);
-                signalResToLevelMap.put(res.getIdentifier("stat_sys_signal_2", "drawable", lpparam.getPackageName()), 2);
-                signalResToLevelMap.put(res.getIdentifier("stat_sys_signal_3", "drawable", lpparam.getPackageName()), 3);
-                signalResToLevelMap.put(res.getIdentifier("stat_sys_signal_4", "drawable", lpparam.getPackageName()), 4);
-                signalResToLevelMap.put(res.getIdentifier("stat_sys_signal_5", "drawable", lpparam.getPackageName()), 5);
-                signalResToLevelMap.put(res.getIdentifier("stat_sys_signal_null", "drawable", lpparam.getPackageName()), 0);
-            }
-        });
-
-        final int[] subscriptionsData = {-1, 0, 0}; // data-subId, main-level, sub-level
-        Class<?> MiuiMobileIconVMImplClass = findClassIfExists("com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.MiuiMobileIconVMImpl", lpparam.getClassLoader());
-        final boolean newMobileIconVMImpl = MiuiMobileIconVMImplClass != null;
-        ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.pipeline.mobile.ui.MobileUiAdapter", lpparam.getClassLoader(), "start", new MethodHook() {
-            @Override
-            protected void after(MethodHookParam param) throws Throwable {
-                final SparseIntArray subIdLevels = new SparseIntArray();
-                Object mobileIconsViewModel = XposedHelpers.getObjectField(param.getThisObject(), "mobileIconsViewModel");
-                Map iconsVM = (Map) XposedHelpers.getObjectField(mobileIconsViewModel, "reuseCache");
-                Object mStatusBar = ModuleHelper.getDepInstance(lpparam.getClassLoader(), "com.android.systemui.statusbar.phone.CentralSurfaces");
-                Object javaAdapter = XposedHelpers.getObjectField(mStatusBar, "mJavaAdapter");
-                Object dataSubIdFlow = ModuleHelper.getObjectFieldByPath(mobileIconsViewModel, "miuiInt.mobileConnectionsRepo.activeMobileDataSubscriptionId");
-                Consumer<Integer> setSignalStateConsumer = (s) -> {
-                    if (subscriptionsData[0] != -1) {
-                        Integer dataSubIdInteger = Integer.valueOf(subscriptionsData[0]);
-                        Object obj = iconsVM.get(dataSubIdInteger);
-                        if (obj != null) {
-                            Object iconViewModel = XposedHelpers.callMethod(obj, "getThird");
-                            if (newMobileIconVMImpl) {
-                                iconViewModel = XposedHelpers.callMethod(iconViewModel, "getCellProvider");
-                            }
-                            Object signalIconId = XposedHelpers.getObjectField(iconViewModel, "signalIconId");
-                            Object iconState = ModuleHelper.getMutableFlowOfReadonlyFlow(signalIconId);
-                            XposedHelpers.callMethod(iconState, "setValue", Integer.valueOf(subscriptionsData[1] * 10 + subscriptionsData[2]));
-                        }
-                    }
-                };
-                XposedHelpers.callMethod(javaAdapter, "alwaysCollectFlow", dataSubIdFlow, new Consumer() {
-                    @Override
-                    public void accept(Object dataSubIdObject) {
-                        if (dataSubIdObject != null) {
-                            int dataSubId = ((Integer) dataSubIdObject).intValue();
-                            subscriptionsData[0] = dataSubId;
-                            Set keySet = iconsVM.keySet();
-                            for (Object subIdInt : keySet) {
-                                int tmpSubId = ((Integer) subIdInt).intValue();
-                                if (tmpSubId != dataSubId) {
-                                    subscriptionsData[2] = subIdLevels.get(tmpSubId);
-                                    break;
-                                }
-                            }
-                            subscriptionsData[1] = subIdLevels.get(dataSubId);
-                            setSignalStateConsumer.accept(null);
-                        }
-                    }
-                });
-                Object subIdObject = XposedHelpers.callMethod(dataSubIdFlow, "getValue");
-                if (subIdObject != null) {
-                    subscriptionsData[0] = ((Integer) subIdObject).intValue();
-                }
-                ModuleHelper.hookAllConstructors("com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.MiuiCellularIconVM", lpparam.getClassLoader(), new MethodHook() {
-                    @Override
-                    protected void after(MethodHookParam param) throws Throwable {
-                        int subId = XposedHelpers.getIntField(param.getArgs()[0], "subscriptionId");
-                        Object iconViewModel = param.getThisObject();
-                        Object originIconIdFlow = XposedHelpers.getObjectField(iconViewModel, "signalIconId");
-                        Object iconFlow = ModuleHelper.createReadonlyFlowWithInitValue(Integer.valueOf(0), lpparam.getClassLoader());
-                        XposedHelpers.setObjectField(iconViewModel, "signalIconId", iconFlow);
-                        XposedHelpers.callMethod(javaAdapter, "alwaysCollectFlow", originIconIdFlow, new Consumer() {
-                            @Override
-                            public void accept(Object iconIdObject) {
-                                Object obj = iconsVM.get(Integer.valueOf(subId));
-                                if (obj != null && iconIdObject != null) {
-                                    int levelIconResId = ((Integer) iconIdObject).intValue();
-                                    int level = signalResToLevelMap.get(levelIconResId);
-                                    subIdLevels.put(subId, level);
-                                    if (subscriptionsData[0] != -1) {
-                                        if (subId == subscriptionsData[0]) {
-                                            subscriptionsData[1] = level;
-                                        }
-                                        else {
-                                            subscriptionsData[2] = level;
-                                        }
-                                        setSignalStateConsumer.accept(null);
-                                    }
-                                }
-                            }
-                        });
-                    }
-                });
-            }
-        });
-
-        Class<?> MiuiStatusBarIconViewHelperClass = findClass("com.android.systemui.statusbar.MiuiStatusBarIconViewHelper", lpparam.getClassLoader());
-        MethodHook updateMobileImageHook = new MethodHook() {
-            int mobileSignalId = -1;
-            @Override
-            protected void before(MethodHookParam param) throws Throwable {
-                ImageView mMobile = (ImageView) param.getArgs()[0];
-                if (mobileSignalId == -1) {
-                    mobileSignalId = mMobile.getResources().getIdentifier("mobile_signal", "id", "com.android.systemui");
-                }
-                if (mMobile.getId() == mobileSignalId) {
-                    Object subIdObject = ModuleHelper.getViewInfo(mMobile, "subId");
-                    if (subIdObject == null || subscriptionsData[0] == -1) {
-                        param.returnAndSkip(null);
-                        return;
-                    };
-                    if ((int) subIdObject != subscriptionsData[0]) {
-                        param.returnAndSkip(null);
-                        return;
-                    }
-                    ViewGroup mobileView = (ViewGroup) mMobile.getParent();
-                    ImageView subMobile = mobileView.findViewById(SUBMOBILE_ID);
-                    boolean mUseTint;
-                    boolean mLight;
-                    if (selectedIconStyle.equals("theme")) {
-                        mUseTint = false;
-                    }
-                    else {
-                        mUseTint = ((Boolean) XposedHelpers.callMethod(param.getArgs()[2], "getFirst")).booleanValue();
-                    }
-                    mLight = ((Boolean) XposedHelpers.callMethod(param.getArgs()[2], "getSecond")).booleanValue();
-                    int mainLevel = subscriptionsData[1];
-                    int subLevel = subscriptionsData[2];
-                    String styleSuffix = !selectedIconStyle.isEmpty() ? ("_" + selectedIconStyle) : "";
-                    String sim1IconId = "statusbar_signal_1_" + mainLevel + styleSuffix;
-                    String sim2IconId = "statusbar_signal_2_" + subLevel + styleSuffix;
-                    int sim1LightResId = lightIconName2IdMap.get(sim1IconId);
-                    mMobile.setTag(Integer.valueOf(sim1LightResId));
-                    int sim1FinalResId = (int) XposedHelpers.callStaticMethod(MiuiStatusBarIconViewHelperClass, "transformResId", sim1LightResId, mUseTint, mLight);
-                    mMobile.setImageResource(sim1FinalResId);
-                    if (subMobile != null) {
-                        int sim2LightResId = lightIconName2IdMap.get(sim2IconId);
-                        int sim2FinalResId = (int) XposedHelpers.callStaticMethod(MiuiStatusBarIconViewHelperClass, "transformResId", sim2LightResId, mUseTint, mLight);
-                        subMobile.setTag(Integer.valueOf(sim2LightResId));
-                        subMobile.setImageResource(sim2FinalResId);
-                    }
-                    param.returnAndSkip(null);
-                }
-            }
-        };
-        ModuleHelper.hookAllMethods("com.android.systemui.statusbar.pipeline.mobile.ui.binder.MiuiMobileIconBinder", lpparam.getClassLoader(), "access$setImageResWithTintLight", updateMobileImageHook);
-
-        Class<?> MobileIconBind1 = findClass("com.android.systemui.statusbar.pipeline.mobile.ui.binder.MiuiMobileIconBinder$bind$1", lpparam.getClassLoader());
-        ModuleHelper.hookAllConstructors(MobileIconBind1, new MethodHook() {
-            @Override
-            protected void after(MethodHookParam param) throws Throwable {
-                Object viewModel = XposedHelpers.getObjectField(param.getThisObject(), "$viewModel");
-                String mobileViewModelClassName = viewModel.getClass().getName();
-                if (mobileViewModelClassName.contains("ShadeCarrierGroupMobileIconViewMode")) return;
-                ImageView mMobile = (ImageView) XposedHelpers.getObjectField(param.getThisObject(), "$mobile");
-                ViewGroup mobileView = (ViewGroup) mMobile.getParent();
-                ImageView subMobile = mobileView.findViewById(SUBMOBILE_ID);
-                if (subMobile != null) {
-                    List tintViewList = (List) XposedHelpers.getObjectField(param.getThisObject(), "$tintViewList");
-                    ArrayList tintViewListMore = new ArrayList(tintViewList);
-                    tintViewListMore.add(subMobile);
-                    XposedHelpers.setObjectField(param.getThisObject(), "$tintViewList", tintViewListMore);
-                }
-            }
-        });
-
-        Class<?> AlphaOptimizedImageView = findClass("com.android.systemui.statusbar.AlphaOptimizedImageView", lpparam.getClassLoader());
-        MethodHook initHook = new MethodHook() {
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                String mobileViewModelClassName = param.getArgs()[1].getClass().getName();
-                if (mobileViewModelClassName.contains("ShadeCarrierGroupMobileIconViewMode")) return;
-                int rightMargin = MainModule.mPrefs.getInt("system_statusbar_dualsimin2rows_rightmargin", 0);
-                int leftMargin = MainModule.mPrefs.getInt("system_statusbar_dualsimin2rows_leftmargin", 0);
-                int iconScale = MainModule.mPrefs.getInt("system_statusbar_dualsimin2rows_scale", 10);
-                int verticalOffset = MainModule.mPrefs.getInt("system_statusbar_dualsimin2rows_verticaloffset", 8);
-                ViewGroup mobileViewOuter = (ViewGroup) param.getArgs()[0];
-                int mobileViewId = mobileViewOuter.getResources().getIdentifier("mobile_group", "id", "com.android.systemui");
-                LinearLayout mobileView = mobileViewOuter.findViewById(mobileViewId);
-                int rightSpacing = (int) Helpers.dp2px(rightMargin * 0.5f);
-                int leftSpacing = (int) Helpers.dp2px(leftMargin * 0.5f);
-                mobileView.setPadding(leftSpacing, 0, rightSpacing, 0);
-                int mobileSignalId = mobileViewOuter.getResources().getIdentifier("mobile_signal", "id", "com.android.systemui");
-                View mMobile = mobileView.findViewById(mobileSignalId);
-                FrameLayout signalWrapper = (FrameLayout) mMobile.getParent();
-                ImageView subMobile = (ImageView) XposedHelpers.newInstance(AlphaOptimizedImageView, mobileViewOuter.getContext());
-                signalWrapper.addView(subMobile);
-                subMobile.setAdjustViewBounds(true);
-                subMobile.setId(SUBMOBILE_ID);
-                if (verticalOffset != 8) {
-                    float marginTop = Helpers.dp2px((verticalOffset - 8) * 0.5f);
-                    signalWrapper.setTranslationY(marginTop);
-                }
-                FrameLayout.LayoutParams layoutParams = (FrameLayout.LayoutParams) mMobile.getLayoutParams();
-                layoutParams.width = -2;
-                if (iconScale != 10) {
-                    int mIconHeight = (int) Helpers.dp2px(2.0f * iconScale);
-                    layoutParams.height = mIconHeight;
-                    layoutParams.gravity = Gravity.CENTER;
-                }
-                else {
-                    layoutParams.height = -1;
-                }
-                mMobile.setLayoutParams(layoutParams);
-                subMobile.setLayoutParams(layoutParams);
-                int subId = XposedHelpers.getIntField(mobileViewOuter, "subId");
-                ModuleHelper.setViewInfo(mMobile, "subId", subId);
-            }
-        };
-        ModuleHelper.hookAllMethods("com.android.systemui.statusbar.pipeline.mobile.ui.binder.MiuiMobileIconBinder", lpparam.getClassLoader(), "bind", initHook);
     }
 
     public static void StatusBarIconsPositionAdjustHook(PackageReadyParam lpparam, boolean moveLeft) {
@@ -2116,57 +1832,6 @@ public class SystemUI {
                     XposedHelpers.callMethod(stateFlow, "setValue", param.getResult());
                 }
             });
-        }
-    }
-
-    public static void MobileTypeSingleHook(PackageReadyParam lpparam) {
-        ModuleHelper.hookAllMethods("com.android.systemui.statusbar.pipeline.mobile.ui.binder.MiuiMobileIconBinder", lpparam.getClassLoader(), "updateMobileTypeLayoutParams", HookerClassHelper.DO_NOTHING);
-        MethodHook initHook = new MethodHook() {
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                ViewGroup mobileView = (ViewGroup) param.getArgs()[0];
-                String slot = (String) XposedHelpers.getObjectField(mobileView, "slot");
-                if (!"mobile".equals(slot)) {
-                    return;
-                }
-                int mobileTypeId = mobileView.getResources().getIdentifier("mobile_type_single", "id", "com.android.systemui");
-                View typeView = mobileView.findViewById(mobileTypeId);
-                if (!(typeView instanceof TextView mMobileTypeSingle)
-                        || !(mMobileTypeSingle.getParent() instanceof ViewGroup mMobileGroup)) return;
-                if (!MainModule.mPrefs.getBoolean("system_statusbar_mobiletype_single_atleft")) {
-                    mMobileGroup.removeView(mMobileTypeSingle);
-                    mMobileGroup.addView(mMobileTypeSingle);
-                }
-                ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) mMobileTypeSingle.getLayoutParams();
-                int leftMargin = MainModule.mPrefs.getInt("system_statusbar_mobiletype_single_leftmargin", 4);
-                mlp.leftMargin = (int) Helpers.dp2px(leftMargin * 0.5f);
-                int rightMargin = MainModule.mPrefs.getInt("system_statusbar_mobiletype_single_rightmargin", 0);
-                if (rightMargin > 0) {
-                    mlp.rightMargin = (int) Helpers.dp2px(rightMargin * 0.5f);
-                }
-                int verticalOffset = MainModule.mPrefs.getInt("system_statusbar_mobiletype_single_verticaloffset", 8);
-                if (verticalOffset != 8) {
-                    mlp.topMargin = (int) Helpers.dp2px((verticalOffset - 8) * 0.5f);
-                }
-                mMobileTypeSingle.setLayoutParams(mlp);
-                int fontSize = MainModule.mPrefs.getInt("system_statusbar_mobiletype_single_fontsize", 27);
-                mMobileTypeSingle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, fontSize * 0.5f);
-                if (MainModule.mPrefs.getBoolean("system_statusbar_mobiletype_single_bold")) {
-                    mMobileTypeSingle.setTypeface(Typeface.DEFAULT_BOLD);
-                }
-                int leftContainerId = mobileView.getResources().getIdentifier("mobile_container_left", "id", "com.android.systemui");
-                // The Android 16 animated layout has no separate left container.
-                View leftContainer = mobileView.findViewById(leftContainerId);
-                if (leftContainer != null && leftContainer.getParent() == mMobileGroup) {
-                    leftContainer.setVisibility(View.GONE);
-                }
-            }
-        };
-        ModuleHelper.hookAllMethods("com.android.systemui.statusbar.pipeline.mobile.ui.binder.MiuiMobileIconBinder", lpparam.getClassLoader(), "bind", initHook);
-        Class<?> MobileIconBind1 = findClass("com.android.systemui.statusbar.pipeline.mobile.ui.binder.MiuiMobileIconBinder$bind$1", lpparam.getClassLoader());
-        Field tintLightColorFlow = XposedHelpers.findFieldIfExists(MobileIconBind1, "$tintLightColorFlow");
-        if (tintLightColorFlow == null) {
-            onMobileIconDarkChanged(lpparam);
         }
     }
 
@@ -3179,9 +2844,7 @@ public class SystemUI {
                     return;
                 }
 
-                boolean dualSignal = MainModule.mPrefs.getBoolean("system_statusbar_dualsimin2rows");
-                boolean hideNoDataSimPref = MainModule.mPrefs.getBoolean("system_statusbaricons_sim_nodata");
-                boolean hideNoDataSim = hideNoDataSimPref || dualSignal;
+                boolean hideNoDataSim = MainModule.mPrefs.getBoolean("system_statusbaricons_sim_nodata");
                 boolean hideWithWifi = MainModule.mPrefs.getBoolean("system_statusbaricons_signal") && MainModule.mPrefs.getBoolean("system_statusbaricons_signal_wificonnected");
                 if (!hideWithWifi && !hideNoDataSim) return;
                 int subId = XposedHelpers.getIntField(param.getArgs()[2], "subId");
@@ -3991,56 +3654,6 @@ public class SystemUI {
                 });
     }
 
-    private static Bundle clickNotifyOptions;
-
-    public static void OpenNotifyInFloatingWindowHook(PackageReadyParam lpparam) {
-        ModuleHelper.hookAllMethods(PendingIntent.class, "sendAndReturnResult", new MethodHook() {
-            @Override
-            protected void before(MethodHookParam param) throws Throwable {
-                if (param.getArgs().length != 7) return;
-                if (clickNotifyOptions != null) {
-                    param.getArgs()[6] = clickNotifyOptions;
-                    clickNotifyOptions = null;
-                }
-            }
-        });
-        ModuleHelper.hookAllMethods("com.android.systemui.statusbar.phone.StatusBarNotificationActivityStarter", lpparam.getClassLoader(), "onNotificationClicked", new MethodHook() {
-            @Override
-            protected void before(MethodHookParam param) throws Throwable {
-                Object notificationEntry = param.getArgs()[0];
-                Object mSbn = XposedHelpers.getObjectField(notificationEntry, "mSbn");
-                Notification notify = (Notification) XposedHelpers.callMethod(mSbn, "getNotification");
-                PendingIntent pendingIntent = notify.contentIntent;
-                if (pendingIntent == null) return;
-                Object mKeyguardStateController = XposedHelpers.getObjectField(param.getThisObject(), "mKeyguardStateController");
-                if (XposedHelpers.getBooleanField(mKeyguardStateController, "mShowing")) return;
-                String pkgName;
-                String opPkg = (String) XposedHelpers.callMethod(mSbn, "getOpPkg");
-                String mPkgName = (String) XposedHelpers.callMethod(mSbn, "getPackageName");
-                boolean isSubstituteNotification = !TextUtils.equals(mPkgName, opPkg);
-                if (isSubstituteNotification) {
-                    pkgName = mPkgName;
-                }
-                else {
-                    pkgName = pendingIntent.getCreatorPackage();
-                }
-                ForegroundInfo foregroundInfo = ProcessManager.getForegroundInfo();
-                if (foregroundInfo != null) {
-                    String topPackage = foregroundInfo.mForegroundPackageName;
-                    if (pkgName.equals(topPackage) || "com.miui.home".equals(topPackage)) {
-                        return;
-                    }
-                }
-                boolean whitelist = MainModule.mPrefs.getBoolean("system_notify_openinfw_in_whitelist");
-                boolean appInList = MainModule.mPrefs.getStringSet("system_notify_openinfw_apps").contains(pkgName);
-                if (whitelist ^ appInList) {
-                    return;
-                }
-                Context mContext = (Context) XposedHelpers.getObjectField(param.getThisObject(), "mContext");
-                clickNotifyOptions = ModuleHelper.getFreeformOptions(mContext, pkgName, pendingIntent, true);
-            }
-        });
-    }
     @SuppressLint("StaticFieldLeak")
     private static TextView mPct = null;
     private static void initPct(ViewGroup container, int source) {
@@ -4488,32 +4101,6 @@ public class SystemUI {
             @Override
             protected void before(MethodHookParam param) throws Throwable {
                 param.returnAndSkip(null);
-            }
-        });
-    }
-    public static void ExpandHeadsUpHook(PackageReadyParam lpparam) {
-        ModuleHelper.hookAllMethods("com.android.systemui.statusbar.notification.row.ExpandableNotificationRow", lpparam.getClassLoader(), "setHeadsUp", new MethodHook() {
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                boolean mOnKeyguard = XposedHelpers.getBooleanField(param.getThisObject(), "mOnKeyguard");
-                boolean showHeadsUp = (boolean) param.getArgs()[0];
-                if (!mOnKeyguard && showHeadsUp) {
-                    View notifyRow = (View) param.getThisObject();
-                    Object notification = XposedHelpers.getObjectField(XposedHelpers.callMethod(param.getThisObject(), "getEntry"), "mSbn");
-                    String pkgName = (String)XposedHelpers.callMethod(notification, "getPackageName");
-                    int opt = MainModule.mPrefs.getStringAsInt("system_expandheadups", 1);
-                    boolean isSelected = MainModule.mPrefs.getStringSet("system_expandheadups_apps").contains(pkgName);
-                    if (opt == 2 && !isSelected || opt == 3 && isSelected) {
-                        Runnable expandNotify = new Runnable() {
-                            @Override
-                            public void run() {
-                                View.OnClickListener mExpandClickListener = (View.OnClickListener) XposedHelpers.getObjectField(param.getThisObject(), "mExpandClickListener");
-                                mExpandClickListener.onClick(notifyRow);
-                            }
-                        };
-                        notifyRow.postDelayed(expandNotify, 60);
-                    }
-                }
             }
         });
     }

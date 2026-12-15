@@ -1,6 +1,7 @@
 package name.monwf.customiuizer.subs;
 
 import android.os.Bundle;
+import android.hardware.SensorManager;
 import android.widget.Toast;
 
 import androidx.annotation.Nullable;
@@ -25,6 +26,17 @@ public class Controls extends SubFragment {
 		super.onActivityCreated(savedInstanceState);
 
 		switch (sub) {
+			case "pref_key_controls_cat_gesture":
+				SensorManager sensors = requireContext().getSystemService(SensorManager.class);
+				// Use the same vendor sensor that MiuiBackTapGestureService checks.
+				boolean backTapAvailable = sensors != null && sensors.getDefaultSensor(33171045) != null;
+				for (String key : new String[]{"pref_key_controls_gesture_double_backtap", "pref_key_controls_gesture_triple_backtap"}) {
+					Preference gesture = findPreference(key);
+					gesture.setEnabled(backTapAvailable);
+					if (backTapAvailable) gesture.setOnPreferenceClickListener(openNavbarActions);
+					else gesture.setSummary(R.string.controls_gesture_backtap_unavailable);
+				}
+				break;
 			case "pref_key_controls_cat_power":
 				findPreference("pref_key_controls_powerdt").setOnPreferenceClickListener(openLaunchActions);
 				break;

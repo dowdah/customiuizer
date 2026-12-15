@@ -5,6 +5,9 @@
 	android:key="pref_key_cat">
 
 	<name.monwf.customiuizer.prefs.PreferenceEx
+		android:title="@string/controls_backtap_category"
+		android:key="pref_key_controls_cat_gesture" />
+	<name.monwf.customiuizer.prefs.PreferenceEx
 		android:title="@string/controls_mods_fingerprint"
 		android:key="pref_key_controls_cat_fingerprint" />
 	<name.monwf.customiuizer.prefs.PreferenceEx

@@ -93,6 +93,20 @@ public final class PreferenceSyncTest {
         assertEquals(local.get(), remote.saved);
     }
 
+    @Test
+    public void syncsBackTapActionAndClearsItsTemporaryScopeFlag() {
+        String action = "pref_key_controls_gesture_double_backtap_action";
+        String flag = PreferenceSync.LIMITED_BACK_TAP_SCOPE;
+        var remote = new FakeRemote();
+        var pending = new HashSet<String>();
+        var local = new AtomicReference<Map<String, ?>>(Map.of(action, 6, flag, true));
+        assertTrue(PreferenceSync.reconcileOnce(local::get, remote::open, pending));
+        assertEquals(Map.of(action, 6, flag, true), remote.saved);
+        local.set(Map.of(action, 1));
+        assertTrue(PreferenceSync.reconcileOnce(local::get, remote::open, pending));
+        assertEquals(Map.of(action, 1), remote.saved);
+    }
+
     private static final class FakeRemote {
         private Map<String, Object> saved = Map.of();
         private boolean persistWrites = true;

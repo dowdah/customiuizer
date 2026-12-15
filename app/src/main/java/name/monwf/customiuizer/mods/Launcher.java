@@ -65,29 +65,91 @@ public class Launcher {
     private static GestureDetector mDetectorHorizontal;
 
     public static void HomescreenSwipesHook(final PackageReadyParam lpparam) {
-        ModuleHelper.findAndHookMethod("com.miui.home.launcher.Workspace", lpparam.getClassLoader(), "onVerticalGesture", int.class, MotionEvent.class, new MethodHook() {
-            @Override
-            protected void before(final MethodHookParam param) throws Throwable {
-                if ((boolean)XposedHelpers.callMethod(param.getThisObject(), "isInNormalEditingMode")) return;
-                String key = null;
-                Context helperContext = ((ViewGroup)param.getThisObject()).getContext();
-                int numOfFingers = 1;
-                if (param.getArgs()[1] != null) numOfFingers = ((MotionEvent)param.getArgs()[1]).getPointerCount();
-                if ((int)param.getArgs()[0] == 11) {
-                    if (numOfFingers == 1)
-                        key = "launcher_swipedown";
-                    else if (numOfFingers == 2)
-                        key = "launcher_swipedown2";
-                    if (GlobalActions.handleAction(helperContext, key)) param.returnAndSkip(true);
-                } else if ((int)param.getArgs()[0] == 10) {
-                    if (numOfFingers == 1)
-                        key = "launcher_swipeup";
-                    else if (numOfFingers == 2)
-                        key = "launcher_swipeup2";
-                    if (GlobalActions.handleAction(helperContext, key)) param.returnAndSkip(true);
-                }
-            }
-        });
+        String workspace = "com.miui.home.launcher.Workspace";
+        ModuleHelper.findAndHookMethodSilently(workspace, lpparam.getClassLoader(), "dispatchTouchEvent",
+                MotionEvent.class, new MethodHook() {
+                    @Override
+                    protected void before(MethodHookParam param) {
+                        MotionEvent event = (MotionEvent) param.getArgs()[0];
+                        Object view = param.getThisObject();
+                        SwipeGesture gesture = (SwipeGesture) XposedHelpers.getAdditionalInstanceField(view, "nuwaSwipeGesture");
+                        if (gesture == null || gesture.downTime != event.getDownTime()) {
+                            gesture = new SwipeGesture(event);
+                            XposedHelpers.setAdditionalInstanceField(view, "nuwaSwipeGesture", gesture);
+                        }
+                        gesture.fingers = Math.max(gesture.fingers, event.getPointerCount());
+                        if (event.getActionMasked() == MotionEvent.ACTION_UP && !gesture.handled && gesture.onEmptyCell
+                                && !workspaceIsEditingOrInFolder((ViewGroup) view)) {
+                            float dx = event.getRawX() - gesture.startX;
+                            float dy = event.getRawY() - gesture.startY;
+                            ViewGroup workspaceView = (ViewGroup) view;
+                            if (Math.abs(dy) >= Math.max(Helpers.dp2px(48), Math.abs(dx) * 1.5f)
+                                    && dispatchWorkspaceSwipe(workspaceView, dy > 0 ? 11 : 10, gesture.fingers)) {
+                                gesture.handled = true;
+                                MotionEvent cancel = MotionEvent.obtain(event);
+                                cancel.setAction(MotionEvent.ACTION_CANCEL);
+                                try {
+                                    workspaceView.dispatchTouchEvent(cancel);
+                                } finally {
+                                    cancel.recycle();
+                                }
+                                param.returnAndSkip(true);
+                            }
+                        }
+                    }
+
+                    @Override
+                    protected void after(MethodHookParam param) {
+                        MotionEvent event = (MotionEvent) param.getArgs()[0];
+                        if (event.getActionMasked() != MotionEvent.ACTION_DOWN) return;
+                        Object view = param.getThisObject();
+                        SwipeGesture gesture = (SwipeGesture) XposedHelpers.getAdditionalInstanceField(view, "nuwaSwipeGesture");
+                        if (gesture != null) gesture.onEmptyCell = isEmptyWorkspaceCell(view);
+                    }
+                });
+        ModuleHelper.findAndHookMethod(workspace, lpparam.getClassLoader(), "onVerticalGesture", int.class,
+                MotionEvent.class, new MethodHook() {
+                    @Override
+                    protected void before(MethodHookParam param) {
+                        ViewGroup view = (ViewGroup) param.getThisObject();
+                        if (workspaceIsEditingOrInFolder(view)) return;
+                        int direction = (int) param.getArgs()[0];
+                        if (direction != 10 && direction != 11) return;
+                        MotionEvent event = (MotionEvent) param.getArgs()[1];
+                        SwipeGesture gesture = (SwipeGesture) XposedHelpers.getAdditionalInstanceField(view, "nuwaSwipeGesture");
+                        boolean sameGesture = gesture != null && event != null && gesture.downTime == event.getDownTime();
+                        int fingers = sameGesture ? gesture.fingers : event == null ? 1 : event.getPointerCount();
+                        if (sameGesture && gesture.handled) {
+                            param.returnAndSkip(true);
+                            return;
+                        }
+                        if (dispatchWorkspaceSwipe(view, direction, fingers)) {
+                            if (sameGesture) gesture.handled = true;
+                            param.returnAndSkip(true);
+                        }
+                    }
+                });
+
+        ModuleHelper.findAndHookMethodSilently("com.miui.home.launcher.uioverrides.GlobalSearchSwipeController",
+                lpparam.getClassLoader(), "isPullDownGestureGlobalSearch", new MethodHook() {
+                    @Override
+                    protected void before(MethodHookParam param) {
+                        if (MainModule.mPrefs.getInt("launcher_swipedown_action", 1) > 1) {
+                            param.returnAndSkip(false);
+                        }
+                    }
+                });
+        ModuleHelper.findAndHookMethodSilently("com.miui.home.settings.LauncherGestureController",
+                lpparam.getClassLoader(), "onPullDownAction", new MethodHook() {
+                    @Override
+                    protected void before(MethodHookParam param) {
+                        Object launcher = ModuleHelper.getObjectFieldSilently(param.getThisObject(), "mLauncher");
+                        if (!(launcher instanceof Context context)) return;
+                        Object workspaceView = ModuleHelper.callMethodSilently(launcher, "getWorkspace");
+                        if (workspaceView instanceof ViewGroup view && workspaceIsEditingOrInFolder(view)) return;
+                        if (GlobalActions.handleAction(context, "launcher_swipedown")) param.returnAndSkip(null);
+                    }
+                });
 
         ModuleHelper.findAndHookMethodSilently("com.miui.home.launcher.uioverrides.StatusBarSwipeController", lpparam.getClassLoader(), "canInterceptTouch", MotionEvent.class, new MethodHook() {
             @Override
@@ -149,6 +211,43 @@ public class Launcher {
                 if (MainModule.mPrefs.getInt("launcher_swipeup_action", 1) > 1) param.returnAndSkip(false);
             }
         })) if (lpparam.getPackageName().equals("com.miui.home")) XposedHelpers.log("HomescreenSwipesHook", "Cannot disable swipe up search");
+    }
+
+    private static final class SwipeGesture {
+        private final long downTime;
+        private final float startX;
+        private final float startY;
+        private int fingers;
+        private boolean handled;
+        private boolean onEmptyCell;
+
+        private SwipeGesture(MotionEvent down) {
+            downTime = down.getDownTime();
+            startX = down.getRawX();
+            startY = down.getRawY();
+        }
+    }
+
+    private static boolean dispatchWorkspaceSwipe(ViewGroup view, int direction, int fingers) {
+        if (fingers < 1 || fingers > 2) return false;
+        String key = (direction == 11 ? "launcher_swipedown" : "launcher_swipeup") + (fingers == 2 ? "2" : "");
+        return GlobalActions.handleAction(view.getContext(), key);
+    }
+
+    private static boolean isEmptyWorkspaceCell(Object workspace) {
+        Object index = ModuleHelper.callMethodSilently(workspace, "getCurrentScreenIndex");
+        Object cell = index instanceof Integer page ? ModuleHelper.callMethodSilently(workspace, "getCellLayout", page) : null;
+        return cell != null && cell != ModuleHelper.NOT_EXIST_SYMBOL
+                && Boolean.FALSE.equals(ModuleHelper.callMethodSilently(cell, "lastDownOnOccupiedCell"));
+    }
+
+    private static boolean workspaceIsEditingOrInFolder(ViewGroup workspace) {
+        if (Boolean.TRUE.equals(ModuleHelper.callMethodSilently(workspace, "isInNormalEditingMode"))
+                || Boolean.TRUE.equals(ModuleHelper.callMethodSilently(workspace, "isInQuickEditingMode"))) return true;
+        Object launcher = ModuleHelper.getObjectFieldSilently(workspace, "mLauncher");
+        return launcher != null && launcher != ModuleHelper.NOT_EXIST_SYMBOL
+                && (Boolean.TRUE.equals(ModuleHelper.callMethodSilently(launcher, "isFolderOpened"))
+                || Boolean.TRUE.equals(ModuleHelper.callMethodSilently(launcher, "isFolderAnimating")));
     }
 
     public static void HotSeatSwipesHook(final PackageReadyParam lpparam) {
@@ -460,30 +559,34 @@ public class Launcher {
     }
 
     public static void LauncherDoubleTapHook(PackageReadyParam lpparam) {
-        ModuleHelper.hookAllConstructors("com.miui.home.launcher.Workspace", lpparam.getClassLoader(), new MethodHook() {
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                if (param.getArgs().length != 3) return;
-                Object mDoubleTapControllerEx = XposedHelpers.getAdditionalInstanceField(param.getThisObject(), "mDoubleTapControllerEx");
-                if (mDoubleTapControllerEx != null) return;
-                mDoubleTapControllerEx = new DoubleTapController((Context)param.getArgs()[0], "launcher_doubletap");
-                XposedHelpers.setAdditionalInstanceField(param.getThisObject(), "mDoubleTapControllerEx", mDoubleTapControllerEx);
-            }
-        });
-
-        ModuleHelper.findAndHookMethod("com.miui.home.launcher.Workspace", lpparam.getClassLoader(), "dispatchTouchEvent", MotionEvent.class, new MethodHook() {
-            @Override
-            protected void before(final MethodHookParam param) throws Throwable {
-                DoubleTapController mDoubleTapControllerEx = (DoubleTapController)XposedHelpers.getAdditionalInstanceField(param.getThisObject(), "mDoubleTapControllerEx");
-                if (mDoubleTapControllerEx == null) return;
-                if (!mDoubleTapControllerEx.isDoubleTapEvent((MotionEvent)param.getArgs()[0])) return;
-                int mCurrentScreenIndex = XposedHelpers.getIntField(param.getThisObject(), lpparam.getPackageName().equals("com.miui.home") ? "mCurrentScreenIndex" : "mCurrentScreen");
-                Object cellLayout = XposedHelpers.callMethod(param.getThisObject(), "getCellLayout", mCurrentScreenIndex);
-                if ((boolean)XposedHelpers.callMethod(cellLayout, "lastDownOnOccupiedCell")) return;
-                if ((boolean)XposedHelpers.callMethod(param.getThisObject(), "isInNormalEditingMode")) return;
-                mDoubleTapControllerEx.onDoubleTapEvent();
-            }
-        });
+        ModuleHelper.findAndHookMethod("com.miui.home.launcher.Workspace", lpparam.getClassLoader(),
+                "dispatchTouchEvent", MotionEvent.class, new MethodHook() {
+                    @Override
+                    protected void before(MethodHookParam param) {
+                        ViewGroup workspace = (ViewGroup) param.getThisObject();
+                        Object existing = XposedHelpers.getAdditionalInstanceField(workspace, "mDoubleTapControllerEx");
+                        DoubleTapController detector = existing instanceof DoubleTapController controller
+                                ? controller : new DoubleTapController(workspace.getContext(), "launcher_doubletap");
+                        if (existing == null) {
+                            XposedHelpers.setAdditionalInstanceField(workspace, "mDoubleTapControllerEx", detector);
+                        }
+                        MotionEvent event = (MotionEvent) param.getArgs()[0];
+                        int action = event.getActionMasked();
+                        if (workspaceIsEditingOrInFolder(workspace) || event.getPointerCount() != 1
+                                || action == MotionEvent.ACTION_CANCEL) {
+                            detector.mClickCount = 0;
+                            return;
+                        }
+                        if (action == MotionEvent.ACTION_UP && !isEmptyWorkspaceCell(workspace)) {
+                            detector.mClickCount = 0;
+                            return;
+                        }
+                        if (detector.isDoubleTapEvent(event)
+                                && GlobalActions.handleAction(workspace.getContext(), "launcher_doubletap")) {
+                            param.returnAndSkip(true);
+                        }
+                    }
+                });
     }
 
     public static void HideNavBarHook(PackageReadyParam lpparam) {
@@ -657,8 +760,54 @@ public class Launcher {
         });
     }
 
+    private static boolean installModernFolder(ClassLoader loader, int columns) {
+        Class<?> view = findClassIfExists("com.miui.home.folder.FolderView", loader);
+        if (view == null) return false;
+        MethodHook grid = new MethodHook() {
+            @Override
+            protected void after(MethodHookParam param) {
+                if (XposedHelpers.getObjectField(param.getThisObject(), "mContent") instanceof GridView content
+                        && content.getNumColumns() != columns) {
+                    content.setNumColumns(columns);
+                }
+            }
+        };
+        ModuleHelper.findAndHookMethodSilently(view, "onFinishInflate", grid);
+        ModuleHelper.findAndHookMethodSilently(view, "resetFolderGridViewLayoutParams", grid);
+        if (columns > 3 || MainModule.mPrefs.getBoolean("launcher_folderwidth")) {
+            ModuleHelper.findAndHookMethodSilently("com.miui.home.folder.FolderConfig", loader,
+                    "getFolderGridViewWidth", Context.class, new MethodHook() {
+                        @Override
+                        protected void after(MethodHookParam param) {
+                            Context context = (Context) param.getArgs()[0];
+                            android.view.WindowManager manager = context.getSystemService(android.view.WindowManager.class);
+                            if (manager == null || !(param.getResult() instanceof Integer nativeWidth)) return;
+                            int screenWidth = manager.getCurrentWindowMetrics().getBounds().width();
+                            int gap = Math.round(Helpers.dp2px(24));
+                            int maximumWidth = Math.max(nativeWidth, screenWidth - gap);
+                            int width = MainModule.mPrefs.getBoolean("launcher_folderwidth")
+                                    ? maximumWidth : Math.min(maximumWidth, Math.round(nativeWidth * columns / 3f));
+                            param.setResult(width);
+                        }
+                    });
+        }
+        Class<?> folderIcon = findClassIfExists("com.miui.home.folder.FolderIcon", loader);
+        if (folderIcon != null) {
+            ModuleHelper.findAndHookMethodSilently("com.miui.home.folder.FolderAnimController", loader,
+                    "setupView", boolean.class, folderIcon, new MethodHook() {
+                        @Override
+                        protected void after(MethodHookParam param) {
+                            XposedHelpers.setIntField(param.getThisObject(), "mFolderColumnCount", columns);
+                        }
+                    });
+        }
+        XposedHelpers.log("Nuwa launcher folder layout connected");
+        return true;
+    }
+
     public static void FolderColumnsHook(PackageReadyParam lpparam) {
         int cols = MainModule.mPrefs.getInt("launcher_folder_cols", 3);
+        if (installModernFolder(lpparam.getClassLoader(), cols)) return;
         ModuleHelper.findAndHookMethod("com.miui.home.launcher.Folder", lpparam.getClassLoader(), "onFinishInflate", new MethodHook() {
             @Override
             protected void after(MethodHookParam param) throws Throwable {
@@ -1132,7 +1281,20 @@ public class Launcher {
     }
 
     public static void MaxHotseatIconsCountHook(PackageReadyParam lpparam) {
-        ModuleHelper.findAndHookMethod("com.miui.home.launcher.DeviceConfig", lpparam.getClassLoader(), "getHotseatMaxCount", HookerClassHelper.returnConstant(666));
+        MethodHook capacity = new MethodHook() {
+            @Override
+            protected void after(MethodHookParam param) {
+                if (MainModule.mPrefs.getBoolean("launcher_unlockhotseat") && param.getResult() instanceof Integer max) {
+                    param.setResult(Math.max(max, 7));
+                }
+            }
+        };
+        String deviceConfig = "com.miui.home.launcher.DeviceConfig";
+        if (ModuleHelper.findAndHookMethodSilently(deviceConfig, lpparam.getClassLoader(), "calHotseatMaxCount", capacity)) {
+            XposedHelpers.log("Nuwa launcher Dock capacity connected");
+        } else {
+            ModuleHelper.findAndHookMethodSilently(deviceConfig, lpparam.getClassLoader(), "getHotseatMaxCount", capacity);
+        }
     }
 
     public static void RecentsBlurRatioHook(PackageReadyParam lpparam) {

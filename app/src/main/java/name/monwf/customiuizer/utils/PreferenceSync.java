@@ -23,6 +23,7 @@ import io.github.libxposed.service.XposedServiceHelper;
 public final class PreferenceSync implements XposedServiceHelper.OnServiceListener {
     public enum Status { DISCONNECTED, PENDING, SYNCED, RETRYING }
 
+    public static final String LIMITED_BACK_TAP_SCOPE = "pref_key_controls_nuwa_limited_backtap_framework";
     private static final String GROUP = AppHelper.prefsName + "_remote";
     private static final long BATCH_DELAY_MS = 150;
     private static final long RETRY_DELAY_MS = 3000;
@@ -84,7 +85,7 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
 
     private void reconcile() {
         try {
-            updateChargingScopeMode();
+            updateFrameworkScopeModes();
             if (reconcileOnce(local::getAll, () -> FreshRemotePreferences.open(service, GROUP), unacknowledged)) {
                 status.postValue(Status.SYNCED);
             } else {
@@ -97,16 +98,23 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
         }
     }
 
-    private void updateChargingScopeMode() {
+    private void updateFrameworkScopeModes() {
+        if (ChargingWakePolicy.hasFrameworkScope(service.getScope())) return;
         boolean noWake = ChargingWakePolicy.NO_WAKE.equals(
                 local.getString(ChargingWakePolicy.MODE, ChargingWakePolicy.DEFAULT));
-        boolean limited = local.getBoolean(ChargingWakePolicy.LIMITED_FRAMEWORK, false);
-        if (noWake == limited || ChargingWakePolicy.hasFrameworkScope(service.getScope())) return;
-        // Establish the limited mode before a user grants new framework access.
+        boolean backTap = local.getInt("pref_key_controls_gesture_double_backtap_action", 1) > 1
+                || local.getInt("pref_key_controls_gesture_triple_backtap_action", 1) > 1;
         SharedPreferences.Editor editor = local.edit();
-        if (noWake) editor.putBoolean(ChargingWakePolicy.LIMITED_FRAMEWORK, true);
-        else editor.remove(ChargingWakePolicy.LIMITED_FRAMEWORK);
-        editor.apply();
+        boolean changed = setLimitedScope(editor, ChargingWakePolicy.LIMITED_FRAMEWORK, noWake);
+        changed |= setLimitedScope(editor, LIMITED_BACK_TAP_SCOPE, backTap);
+        if (changed) editor.apply();
+    }
+
+    private boolean setLimitedScope(SharedPreferences.Editor editor, String key, boolean enabled) {
+        if (local.getBoolean(key, false) == enabled) return false;
+        if (enabled) editor.putBoolean(key, true);
+        else editor.remove(key);
+        return true;
     }
 
     static boolean reconcileOnce(Supplier<Map<String, ?>> local, Supplier<SharedPreferences> openRemote,

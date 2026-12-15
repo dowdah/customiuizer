@@ -17,6 +17,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.service.notification.StatusBarNotification;
 import android.app.WallpaperColors;
 import android.app.WallpaperManager;
 import android.bluetooth.BluetoothAdapter;
@@ -1096,24 +1097,6 @@ public class System {
         ModuleHelper.findAndHookMethod("com.android.systemui.qs.MiuiNotificationHeaderView", lpparam.getClassLoader(), "onFinishInflate", clockMarginHook);
     }
 
-    public static void ExpandNotificationsHook(PackageReadyParam lpparam) {
-        String feedbackMethod = "setFeedbackIcon";
-        ModuleHelper.hookAllMethods("com.android.systemui.statusbar.notification.row.ExpandableNotificationRow", lpparam.getClassLoader(), feedbackMethod, new MethodHook() {
-            @Override
-            protected void before(final MethodHookParam param) throws Throwable {
-                boolean mOnKeyguard = XposedHelpers.getBooleanField(param.getThisObject(), "mOnKeyguard");
-                if (!mOnKeyguard) {
-                    Object notification = XposedHelpers.getObjectField(XposedHelpers.callMethod(param.getThisObject(), "getEntry"), "mSbn");
-                    String pkgName = (String)XposedHelpers.callMethod(notification, "getPackageName");
-                    int opt = Integer.parseInt(MainModule.mPrefs.getString("system_expandnotifs", "1"));
-                    boolean isSelected = MainModule.mPrefs.getStringSet("system_expandnotifs_apps").contains(pkgName);
-                    if (opt == 2 && !isSelected || opt == 3 && isSelected)
-                        XposedHelpers.callMethod(param.getThisObject(), "setSystemExpanded", true);
-                }
-            }
-        });
-    }
-
     public static void DrawerBlurRatioHook(PackageReadyParam lpparam) {
         final int[] mCustomBlurModifier = {0};
         ModuleHelper.hookAllConstructors("com.android.systemui.shade.MiuiNotificationPanelViewController", lpparam.getClassLoader(), new MethodHook() {
@@ -1495,7 +1478,8 @@ public class System {
         MainModule.resHooks.setThemeValueReplacement("com.android.systemui", "dimen", "miui_notification_modal_menu_margin_left_right", 3);
         MainModule.resHooks.setThemeValueReplacement("com.android.systemui", "dimen", "miui_notification_modal_menu_icon_bg_size", 50);
 
-        Class<?> MiuiNotificationMenuItem = findClass("com.android.systemui.statusbar.notification.row.MiuiNotificationMenuRow.MiuiNotificationMenuItem", lpparam.getClassLoader());
+        Class<?> MiuiNotificationMenuItem = findClassIfExists("com.android.systemui.statusbar.notification.row.MiuiNotificationMenuRow$MiuiNotificationMenuItem", lpparam.getClassLoader());
+        if (MiuiNotificationMenuItem == null) return;
         ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.notification.row.MiuiNotificationMenuRow", lpparam.getClassLoader(), "createMenuViews", boolean.class, new MethodHook() {
             @Override
             @SuppressWarnings("unchecked")
@@ -1515,12 +1499,14 @@ public class System {
                     XposedHelpers.log(t1);
                 }
                 if (infoBtn == null || forceCloseBtn == null || openFwBtn == null) return;
-                Object notification = XposedHelpers.getObjectField(param.getThisObject(), "mSbn");
+                if (!(XposedHelpers.getObjectField(param.getThisObject(), "mSbn") instanceof StatusBarNotification notification)) return;
+                Object row = XposedHelpers.getObjectField(param.getThisObject(), "mParent");
+                if (row == null) return;
+                LinearLayout mMenuContainer = (LinearLayout)XposedHelpers.getObjectField(param.getThisObject(), "mMenuContainer");
                 mMenuItems.add(infoBtn);
                 mMenuItems.add(forceCloseBtn);
                 mMenuItems.add(openFwBtn);
                 int menuMargin = (int) XposedHelpers.getObjectField(param.getThisObject(), "mMenuMargin");
-                LinearLayout mMenuContainer = (LinearLayout)XposedHelpers.getObjectField(param.getThisObject(), "mMenuContainer");
                 String pkgName = (String)XposedHelpers.callMethod(notification, "getPackageName");
                 View mInfoBtn = (View) XposedHelpers.callMethod(infoBtn, "getMenuView");
                 View mForceCloseBtn = null;
@@ -1528,13 +1514,12 @@ public class System {
                     mForceCloseBtn = (View) XposedHelpers.callMethod(forceCloseBtn, "getMenuView");
                 }
                 View mOpenFwBtn = (View) XposedHelpers.callMethod(openFwBtn, "getMenuView");
-                Object expandNotifyRow = XposedHelpers.getObjectField(param.getThisObject(), "mParent");
                 View finalMForceCloseBtn = mForceCloseBtn;
                 View.OnClickListener itemClick = new View.OnClickListener() {
                     @Override
                     public void onClick(View view) {
                         if (view == null) return;
-                        int uid = XposedHelpers.getIntField(notification, "mAppUid");
+                        int uid = notification.getUid();
                         int user = 0;
                         try {
                             user = (int)XposedHelpers.callStaticMethod(UserHandle.class, "getUserId", uid);
@@ -1556,13 +1541,17 @@ public class System {
                             } catch (Throwable ignore) {}
                         }
                         else if (view == mOpenFwBtn) {
-                            String miniWindowPkg = (String) XposedHelpers.callMethod(expandNotifyRow, "getMiniWindowTargetPkg");
-                            PendingIntent notifyIntent = (PendingIntent) XposedHelpers.callMethod(expandNotifyRow, "getPendingIntent");
+                            if (NotificationCompatibility.isOnKeyguard(row)) return;
+                            PendingIntent notifyIntent = notification.getNotification().contentIntent;
+                            if (notifyIntent == null || !notifyIntent.isActivity()) return;
+                            String miniWindowPkg = notifyIntent.getCreatorPackage();
+                            if (miniWindowPkg == null) return;
                             try {
                                 Bundle options = ModuleHelper.getFreeformOptions(mContext, miniWindowPkg, notifyIntent, true);
+                                if (options == null) return;
                                 notifyIntent.send(mContext, 0, ModuleHelper.getFreeformIntent(miniWindowPkg), null, null, null, options);
                             } catch (PendingIntent.CanceledException e) {
-                                throw new RuntimeException(e);
+                                return;
                             }
                         }
                         String ModalControllerForDep = "com.android.systemui.statusbar.notification.modal.ModalController";
@@ -1591,7 +1580,9 @@ public class System {
                     public void accept(Object obj) {
                         View menuView = (View) XposedHelpers.callMethod(obj, "getMenuView");
                         menuView.setLayoutParams(layoutParams);
-                        ((TextView) menuView.findViewById(titleId)).setMaxWidth(menuWidth);
+                        if (menuView.findViewById(titleId) instanceof TextView title) {
+                            title.setMaxWidth(menuWidth);
+                        }
                     }
                 });
             }
@@ -3208,26 +3199,6 @@ public class System {
         });
     }
 
-    public static void BetterPopupsAllowFloatHook(PackageReadyParam lpparam) {
-        ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.notification.row.MiuiExpandableNotificationRow", lpparam.getClassLoader(), "updateMiniWindowBar", new MethodHook() {
-            @Override
-            protected void before(MethodHookParam param) throws Throwable {
-                String pkgName = (String) XposedHelpers.callMethod(param.getThisObject(), "getMiniWindowTargetPkg");
-                Set<String> selectedApps = MainModule.mPrefs.getStringSet("system_betterpopups_allowfloat_apps");
-                Set<String> selectedAppsBlack = MainModule.mPrefs.getStringSet("system_betterpopups_allowfloat_apps_black");
-                Object mAppMiniWindowManager = XposedHelpers.callMethod(param.getThisObject(), "getMAppMiniWindowManager");
-                Object notificationSettingsManager = XposedHelpers.getObjectField(mAppMiniWindowManager, "notificationSettingsManager");
-                List<String> mAllowNotificationSlide = (List<String>) XposedHelpers.getObjectField(notificationSettingsManager, "mAllowNotificationSlide");
-                if (selectedApps.contains(pkgName)) {
-                    mAllowNotificationSlide.add(pkgName);
-                }
-                else if (selectedAppsBlack.contains(pkgName)) {
-                    mAllowNotificationSlide.remove(pkgName);
-                }
-            }
-        });
-    }
-
     private static void DisableFloatingWindowBlacklistHook(ClassLoader cl) {
         MethodHook clearHook = new MethodHook() {
             @Override
@@ -3434,49 +3405,36 @@ public class System {
     }
 
     public static void NotificationChannelSettingsHook(PackageReadyParam lpparam) {
-        ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.notification.row.MiuiNotificationMenuRow", lpparam.getClassLoader(), "createMenuViews", boolean.class, new MethodHook() {
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                Object entry = XposedHelpers.callMethod(XposedHelpers.getObjectField(param.getThisObject(), "mParent"), "getEntry");
-                Object mRanking = XposedHelpers.getObjectField(entry, "mRanking");
-                String channelId = (String)XposedHelpers.callMethod(XposedHelpers.callMethod(mRanking, "getChannel"), "getId");
-                if ("miscellaneous".equals(channelId)) return;
-                Context mContext = (Context)XposedHelpers.getObjectField(param.getThisObject(), "mContext");
-                Object notification = XposedHelpers.getObjectField(entry, "mSbn");
-                Class<?> nuCls = findClassIfExists("com.miui.systemui.notification.MiuiBaseNotifUtil", lpparam.getClassLoader());
-                boolean isHybrid = (boolean)XposedHelpers.callStaticMethod(nuCls, "isHybrid", notification);
-                if (isHybrid) return;
-                Object mInfoItem = XposedHelpers.getObjectField(param.getThisObject(), "mInfoItem");
-                ImageView mIcon = (ImageView) XposedHelpers.getObjectField(mInfoItem, "mIcon");
-                mIcon.setOnClickListener(new View.OnClickListener() {
+        ModuleHelper.findAndHookMethodSilently("com.android.systemui.statusbar.notification.row.MiuiNotificationMenuRow",
+                lpparam.getClassLoader(), "createMenuViews", boolean.class, new MethodHook() {
                     @Override
-                    public void onClick(View v) {
-                        Bundle bundle = new Bundle();
-                        bundle.putString("android.provider.extra.CHANNEL_ID", channelId);
-                        String pkgName = (String)XposedHelpers.callMethod(notification, "getPackageName");
-                        bundle.putString("package", pkgName);
-                        int appUid = XposedHelpers.getIntField(notification, "mAppUid");
-                        bundle.putInt("uid", appUid);
-                        bundle.putString("miui.targetPkg", pkgName);
-                        Intent intent = new Intent("android.intent.action.MAIN");
-                        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
-                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                        intent.putExtra(":android:show_fragment", "com.android.settings.notification.ChannelNotificationSettings");
-                        intent.putExtra(":android:show_fragment_args", bundle);
-                        intent.setClassName("com.android.settings", "com.android.settings.SubSettings");
-                        try {
-                            XposedHelpers.callMethod(mContext, "startActivityAsUser", intent, XposedHelpers.getStaticObjectField(UserHandle.class, "CURRENT"));
-                            Object modalController = ModuleHelper.getDepInstance(lpparam.getClassLoader(), "com.android.systemui.statusbar.notification.modal.ModalController");
-                            XposedHelpers.callMethod(modalController, "animExitModal", 50L, true, "MORE", false);
-                            Object statusBar = ModuleHelper.getDepInstance(lpparam.getClassLoader(), "com.android.systemui.statusbar.CommandQueue");
-                            XposedHelpers.callMethod(statusBar, "animateCollapsePanels", 0, false);
-                        } catch (Throwable ignore) {
-                            XposedHelpers.log(ignore);
-                        }
+                    protected void after(MethodHookParam param) {
+                        if (!MainModule.mPrefs.getBoolean("system_notifchannelsettings")) return;
+                        Object menu = param.getThisObject();
+                        Object row = XposedHelpers.getObjectField(menu, "mParent");
+                        if (row == null) return;
+                        NotificationChannel channel = NotificationCompatibility.channelFromRow(row);
+                        StatusBarNotification notification = NotificationCompatibility.notificationFromRow(row);
+                        if (channel == null || notification == null || "miscellaneous".equals(channel.getId())) return;
+                        Object infoItem = XposedHelpers.getObjectField(menu, "mInfoItem");
+                        if (infoItem == null || !(XposedHelpers.getObjectField(infoItem, "mIcon") instanceof View icon)) return;
+                        icon.setOnClickListener(view -> {
+                            if (NotificationCompatibility.isOnKeyguard(row)) return;
+                            Context context = view.getContext();
+                            Intent settings = new Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, notification.getPackageName())
+                                    .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, channel.getId())
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            try {
+                                XposedHelpers.callMethod(context, "startActivityAsUser", settings, notification.getUser());
+                                Object statusBar = context.getSystemService(Context.STATUS_BAR_SERVICE);
+                                if (statusBar != null) ModuleHelper.callMethodSilently(statusBar, "collapsePanels");
+                            } catch (RuntimeException e) {
+                                XposedHelpers.log("Nuwa notification channel Settings unavailable", e);
+                            }
+                        });
                     }
                 });
-            }
-        });
     }
 
     public static void SkipAppLockHook(SystemServerStartingParam lpparam) {

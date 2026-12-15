@@ -25,6 +25,8 @@ public final class PreferenceBackup {
     private static final String FORMAT = "pengeek-settings-v1";
     private static final String ANDROID = "http://schemas.android.com/apk/res/android";
     private static final int MAX_BYTES = 512 * 1024;
+    private static final String LEGACY_VIBRATION = "pref_key_controls_fsg_swipeandstop_enablevibrate";
+    private static final String NUWA_VIBRATION = "pref_key_controls_fsg_swipeandstop_disablevibrate";
 
     private static final int[] FEATURE_FILES = {
         R.xml.prefs_controls, R.xml.prefs_controls_cat, R.xml.prefs_launcher,
@@ -45,7 +47,8 @@ public final class PreferenceBackup {
     public static void write(OutputStream output, Map<String, ?> source) throws IOException, JSONException {
         JSONObject preferences = new JSONObject();
         for (var entry : new TreeMap<>(source).entrySet()) {
-            if (!PreferenceSync.isFeatureKey(entry.getKey())) continue;
+            if (!PreferenceSync.isFeatureKey(entry.getKey())
+                    || PreferenceSync.LIMITED_BACK_TAP_SCOPE.equals(entry.getKey())) continue;
             Object value = entry.getValue();
             String type;
             if (value instanceof Boolean) type = "boolean";
@@ -74,6 +77,19 @@ public final class PreferenceBackup {
         Map<String, String> schema = knownTypes(context);
         Map<String, Object> changes = new LinkedHashMap<>();
         int skipped = 0;
+        if (preferences.has(LEGACY_VIBRATION)) {
+            JSONObject legacy = preferences.optJSONObject(LEGACY_VIBRATION);
+            boolean canonicalPresent = preferences.has(NUWA_VIBRATION);
+            Object legacyValue = legacy != null && "boolean".equals(legacy.optString("type"))
+                    ? legacy.opt("value") : null;
+            Boolean migrated = migrateVibration(canonicalPresent, legacyValue);
+            if (migrated != null) {
+                preferences.put(NUWA_VIBRATION, new JSONObject().put("type", "boolean").put("value", migrated));
+            } else if (!canonicalPresent) {
+                skipped++;
+            }
+            preferences.remove(LEGACY_VIBRATION);
+        }
         for (String key : new TreeMap<>(schema).keySet()) {
             if (!preferences.has(key)) continue;
             JSONObject item = preferences.getJSONObject(key);
@@ -95,6 +111,10 @@ public final class PreferenceBackup {
             if (!schema.containsKey(keys.next())) skipped++;
         }
         return new ImportPlan(changes, skipped);
+    }
+
+    static Boolean migrateVibration(boolean canonicalPresent, Object legacyValue) {
+        return !canonicalPresent && legacyValue instanceof Boolean enabled ? !enabled : null;
     }
 
     private static Set<String> strings(JSONArray array) throws JSONException {
@@ -129,6 +149,14 @@ public final class PreferenceBackup {
                         schema.put(key, "strings");
                     }
                 }
+            }
+        }
+        for (String key : Set.of("pref_key_controls_gesture_double_backtap", "pref_key_controls_gesture_triple_backtap")) {
+            for (String suffix : Set.of("_action", "_toggle", "_app_user", "_activity_user")) {
+                schema.put(key + suffix, "int");
+            }
+            for (String suffix : Set.of("_app", "_activity", "_shortcut", "_shortcut_intent", "_shortcut_name")) {
+                schema.put(key + suffix, "string");
             }
         }
         return schema;

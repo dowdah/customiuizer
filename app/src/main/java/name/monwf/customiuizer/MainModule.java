@@ -17,6 +17,8 @@ import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam;
 import io.github.libxposed.api.XposedModuleInterface.SystemServerStartingParam;
+import name.monwf.customiuizer.mods.NotificationCompatibility;
+import name.monwf.customiuizer.mods.NativeMobileSignal;
 import name.monwf.customiuizer.mods.Controls;
 import name.monwf.customiuizer.mods.GlobalActions;
 import name.monwf.customiuizer.mods.Launcher;
@@ -27,12 +29,14 @@ import name.monwf.customiuizer.mods.Various;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHook;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHookParam;
 import name.monwf.customiuizer.mods.utils.ModuleHelper;
+import name.monwf.customiuizer.mods.utils.HookerClassHelper;
 import name.monwf.customiuizer.mods.utils.ResourceHooks;
 import name.monwf.customiuizer.mods.utils.XposedHelpers;
 import name.monwf.customiuizer.utils.ChargingWakePolicy;
 import name.monwf.customiuizer.utils.PrefMap;
 
 import name.monwf.customiuizer.utils.Helpers;
+import name.monwf.customiuizer.utils.PreferenceSync;
 
 public class MainModule extends XposedModule {
 
@@ -95,9 +99,14 @@ public class MainModule extends XposedModule {
         ModuleHelper.currentPackageName = "android";
         initPrefs();
         System.NoLightUpOnChargeHook(lpparam);
-        if (mPrefs.getBoolean(ChargingWakePolicy.LIMITED_FRAMEWORK)) {
+        if (mPrefs.getInt("controls_gesture_double_backtap_action", 1) > 1
+                || mPrefs.getInt("controls_gesture_triple_backtap_action", 1) > 1) {
+            Controls.BackTapHook(lpparam);
+        }
+        if (mPrefs.getBoolean(ChargingWakePolicy.LIMITED_FRAMEWORK)
+                || mPrefs.getBoolean(PreferenceSync.LIMITED_BACK_TAP_SCOPE)) {
             watchPreferenceChange();
-            XposedHelpers.log("System framework scope limited to charging wake");
+            XposedHelpers.log("System framework scope limited to Nuwa charge wake and back tap");
             return;
         }
         PackagePermissions.hook(lpparam);
@@ -110,11 +119,7 @@ public class MainModule extends XposedModule {
             System.TempHideOverlayAppHook(lpparam);
         }
 
-        if (mPrefs.getBoolean("system_notify_openinfw")
-            || mPrefs.getBoolean("system_fw_forcein_actionsend")
-            || mPrefs.getBoolean("system_betterpopups_allowfloat")
-            || mPrefs.getBoolean("system_cc_freeform_when_longclick")
-        ) {
+        if (mPrefs.getBoolean("system_fw_forcein_actionsend") || mPrefs.getBoolean("system_cc_freeform_when_longclick")) {
             System.OpenAppInFreeFormHook(lpparam);
         }
 
@@ -298,7 +303,7 @@ public class MainModule extends XposedModule {
             ) System.CCClockCenterAlignHook(lpparam);
             if (mPrefs.getBoolean("system_noscreenlock_act")) System.NoScreenLockHook(lpparam);
             if (mPrefs.getBoolean("system_albumartonlock")) SystemUI.LockScreenAlbumArtHook(lpparam);
-            if (mPrefs.getStringAsInt("system_expandheadups", 1) > 1) SystemUI.ExpandHeadsUpHook(lpparam);
+            NotificationCompatibility.install(lpparam);
             if (mPrefs.getBoolean("system_betterpopups_center")
                 || mPrefs.getBoolean("system_betterpopups_top")
             ) System.BetterPopupsPositionHook(lpparam);
@@ -359,6 +364,15 @@ public class MainModule extends XposedModule {
             if (mPrefs.getBoolean("system_allownotiffloat")) System.AllowAllFloatHook(lpparam);
             if (mPrefs.getBoolean("system_lsalarm")) System.LockScreenAlarmHook(lpparam);
             if (mPrefs.getBoolean("system_statusbarcontrols")) SystemUI.StatusBarGesturesHook(lpparam);
+            if (mPrefs.getBoolean("system_statusbar_disable_taptotop")) {
+                ModuleHelper.findAndHookMethodSilently("miui.hardware.input.MiuiInputManager", lpparam.getClassLoader(),
+                        "scrollToTop", new HookerClassHelper.MethodHook() {
+                            @Override
+                            protected void before(HookerClassHelper.MethodHookParam param) {
+                                if (mPrefs.getBoolean("system_statusbar_disable_taptotop")) param.returnAndSkip(null);
+                            }
+                        });
+            }
             if (!standaloneNetSpeed && mPrefs.getInt("system_netspeedinterval", 4) != 4) SystemUI.NetSpeedIntervalHook(lpparam);
             if (!standaloneNetSpeed && mPrefs.getStringAsInt("system_detailednetspeed_style", 1) > 1) SystemUI.DetailedNetSpeedHook(lpparam);
             if (!standaloneNetSpeed && (mPrefs.getStringAsInt("system_detailednetspeed_style", 1) > 1
@@ -396,7 +410,6 @@ public class MainModule extends XposedModule {
             if (mPrefs.getBoolean("system_cc_collapse_after_clicked")) SystemUI.CollapseCCAfterClickHook(lpparam);
             if (mPrefs.getBoolean("system_cc_freeform_when_longclick")) SystemUI.LongClickTileOpenInFreeFormHook(lpparam);
 //            if (mPrefs.getBoolean("system_cc_switch_qsandnotification")) SystemUI.SwitchCCAndNotificationHook(lpparam);
-            if (mPrefs.getStringAsInt("system_expandnotifs", 1) > 1) System.ExpandNotificationsHook(lpparam);
             if (mPrefs.getBoolean("system_epm")) SystemUI.ExtendedPowerMenuHook(lpparam);
 
             boolean hideIconsActive =
@@ -426,7 +439,6 @@ public class MainModule extends XposedModule {
                 || mPrefs.getBoolean("system_statusbaricons_record")
                 || mPrefs.getBoolean("system_statusbaricons_wireless_headset")
             ) SystemUI.HideStatusBarIconsFromSystemManagerHook(lpparam);
-            if (mPrefs.getBoolean("system_betterpopups_allowfloat")) System.BetterPopupsAllowFloatHook(lpparam);
             if (mPrefs.getBoolean("system_betterpopups_autoclose_expanded")) SystemUI.AutoDismissExpandedPopupsHook(lpparam);
             if (mPrefs.getBoolean("system_betterpopups_disablewhenmute")) SystemUI.DisableHeadsUpWhenMuteHook(lpparam);
             if (mPrefs.getBoolean("system_minimalnotifview")) System.MinimalNotificationViewHook(lpparam);
@@ -434,16 +446,12 @@ public class MainModule extends XposedModule {
             if (mPrefs.getStringAsInt("system_maxsbicons", 0) != 0) System.MaxNotificationIconsHook(lpparam);
             if (mPrefs.getBoolean("system_statusbaricons_signal")
                 || mPrefs.getBoolean("system_statusbaricons_sim_nodata")
-                || mPrefs.getBoolean("system_statusbar_dualsimin2rows")
             ) SystemUI.HideSignalIconsHook(lpparam);
             if (mPrefs.getBoolean("system_statusbaricons_wifi")) {
                 SystemUI.HideWifiIconsHook(lpparam);
             }
             boolean signalExtraIconsVisibleHook = false;
-            if (mPrefs.getBoolean("system_statusbar_mobiletype_single")) {
-                SystemUI.MobileTypeSingleHook(lpparam);
-            }
-            else if (mPrefs.getBoolean("system_networkindicator_mobile")) {
+            if (!mPrefs.getBoolean("system_statusbar_mobiletype_single") && mPrefs.getBoolean("system_networkindicator_mobile")) {
                 signalExtraIconsVisibleHook = true;
             }
             signalExtraIconsVisibleHook = signalExtraIconsVisibleHook
@@ -465,8 +473,9 @@ public class MainModule extends XposedModule {
 //                SystemUI.StatusBarDigitalSignalHook(lpparam);
 //            }
 //            else
-            if (!mPrefs.getBoolean("system_statusbaricons_sim_nodata") && mPrefs.getBoolean("system_statusbar_dualsimin2rows")) {
-                SystemUI.DualRowSignalHook(lpparam);
+            if (mPrefs.getBoolean("system_statusbar_mobiletype_single")
+                    || !mPrefs.getBoolean("system_statusbaricons_sim_nodata") && mPrefs.getBoolean("system_statusbar_dualsimin2rows")) {
+                NativeMobileSignal.install(lpparam.getClassLoader());
             }
             if (mPrefs.getStringAsInt("system_statusbaricons_wifistandard", 1) > 1) {
                 SystemUI.DisplayWifiStandardHook(lpparam);
@@ -475,7 +484,6 @@ public class MainModule extends XposedModule {
                 SystemUI.DualRowsStatusbarHook(lpparam);
             }
             if (mPrefs.getStringAsInt("system_colorizenotifs", 1) > 1) System.ColorizeNotificationCardHook(lpparam);
-            if (mPrefs.getBoolean("system_notify_openinfw")) SystemUI.OpenNotifyInFloatingWindowHook(lpparam);
             if (mPrefs.getBoolean("system_fw_noblacklist")) System.DisableSideBarSuggestionHook(lpparam);
 
             if (mPrefs.getBoolean("system_nosafevolume")) {
@@ -625,7 +633,9 @@ public class MainModule extends XposedModule {
         if (mPrefs.getInt("launcher_shake_action", 1) != 1) Launcher.ShakeHook(lpparam);
         if (mPrefs.getInt("launcher_doubletap_action", 1) != 1) Launcher.LauncherDoubleTapHook(lpparam);
         if (mPrefs.getInt("launcher_pinch_action", 1) != 1) Launcher.LauncherPinchHook(lpparam);
-        if (mPrefs.getInt("launcher_folder_cols", 3) > 3) Launcher.FolderColumnsHook(lpparam);
+        if (mPrefs.getInt("launcher_folder_cols", 3) > 3 || mPrefs.getBoolean("launcher_folderwidth")) {
+            Launcher.FolderColumnsHook(lpparam);
+        }
         if (mPrefs.getInt("launcher_iconscale", 45) > 45) Launcher.IconScaleHook(lpparam);
         if (mPrefs.getInt("launcher_titlefontsize", 5) > 5) Launcher.TitleFontSizeHook(lpparam);
         if (mPrefs.getInt("launcher_titletopmargin", 0) > 0) Launcher.TitleTopMarginHook(lpparam);
