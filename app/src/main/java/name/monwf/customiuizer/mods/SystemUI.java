@@ -107,7 +107,6 @@ import java.util.Collections;
 import java.util.WeakHashMap;
 import java.util.Set;
 import java.util.function.Consumer;
-import java.util.function.Function;
 
 import io.github.libxposed.api.XposedInterface;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHookParam;
@@ -2819,93 +2818,11 @@ public class SystemUI {
         });
     }
 
-    public static void HideSignalIconsHook (PackageReadyParam lpparam) {
-        if (MainModule.mPrefs.getBoolean("system_statusbaricons_signal")) {
-            WifiMobileSignalVisibility.install(lpparam.getClassLoader(),
-                    MainModule.mPrefs.getBoolean("system_statusbaricons_signal_wificonnected"));
-        }
-        Class<?> MiuiCellularIconVM = findClass("com.android.systemui.statusbar.pipeline.mobile.ui.viewmodel.MiuiCellularIconVM", lpparam.getClassLoader());
-        ModuleHelper.hookAllConstructors(MiuiCellularIconVM, new MethodHook() {
-            private boolean reportedUnexpectedState;
-            @Override
-            protected void after(MethodHookParam param) throws Throwable {
-                Object isVisibleFlow = XposedHelpers.getObjectField(param.getThisObject(), "isVisible");
-                Object initialVisibility = XposedHelpers.callMethod(isVisibleFlow, "getValue");
-                if (!(initialVisibility instanceof Boolean isVisible)) {
-                    if (!reportedUnexpectedState) {
-                        reportedUnexpectedState = true;
-                        XposedHelpers.log("Mobile signal hiding unavailable for this SystemUI visibility model");
-                    }
-                    return;
-                }
-                if (MainModule.mPrefs.getBoolean("system_statusbaricons_signal") && !MainModule.mPrefs.getBoolean("system_statusbaricons_signal_wificonnected")) {
-                    Object finalVisibleFlow = ModuleHelper.createReadonlyFlowWithInitValue(Boolean.FALSE, lpparam.getClassLoader());
-                    XposedHelpers.setObjectField(param.getThisObject(), "isVisible", finalVisibleFlow);
-                    return;
-                }
-
-                boolean hideNoDataSim = MainModule.mPrefs.getBoolean("system_statusbaricons_sim_nodata");
-                boolean hideWithWifi = MainModule.mPrefs.getBoolean("system_statusbaricons_signal") && MainModule.mPrefs.getBoolean("system_statusbaricons_signal_wificonnected");
-                if (!hideWithWifi && !hideNoDataSim) return;
-                int subId = XposedHelpers.getIntField(param.getArgs()[2], "subId");
-                final boolean[] visibleStates = {true, false};
-                final int[] subIds = {-1};
-                visibleStates[0] = isVisible;
-                Object operatorPolicy = ModuleHelper.getDepInstance(lpparam.getClassLoader(), "com.miui.interfaces.IOperatorCustomizedPolicy");
-                Object dataSubIdFlow = ModuleHelper.getObjectFieldByPath(operatorPolicy, "mobileIcons.activeMobileDataSubscriptionId");
-                Object subIdObject = XposedHelpers.callMethod(dataSubIdFlow, "getValue");
-                if (subIdObject != null) {
-                    subIds[0] = ((Integer) subIdObject).intValue();
-                }
-                Object wifiAvailableFlow = XposedHelpers.getObjectField(param.getArgs()[2], "wifiAvailable");
-                visibleStates[1] = ((Boolean)XposedHelpers.callMethod(wifiAvailableFlow, "getValue")).booleanValue();
-                Object mStatusBar = ModuleHelper.getDepInstance(lpparam.getClassLoader(), "com.android.systemui.statusbar.phone.CentralSurfaces");
-                Object javaAdapter = XposedHelpers.getObjectField(mStatusBar, "mJavaAdapter");
-                Function<Object, Boolean> getFinalVisibleState = (x) -> {
-                    boolean currentVisible = visibleStates[0];
-                    if (currentVisible && hideWithWifi && visibleStates[1]) {
-                        currentVisible = false;
-                    }
-                    else if (currentVisible && hideNoDataSim && subId != subIds[0]) {
-                        currentVisible = false;
-                    }
-                    return Boolean.valueOf(currentVisible);
-                };
-                boolean finalVisible = getFinalVisibleState.apply(null).booleanValue();
-                Object finalVisibleFlow = ModuleHelper.createReadonlyFlowWithInitValue(finalVisible ? Boolean.TRUE : Boolean.FALSE, lpparam.getClassLoader());
-                Object stateFlow = ModuleHelper.getMutableFlowOfReadonlyFlow(finalVisibleFlow);
-                XposedHelpers.setObjectField(param.getThisObject(), "isVisible", finalVisibleFlow);
-                XposedHelpers.callMethod(javaAdapter, "alwaysCollectFlow", isVisibleFlow, new Consumer() {
-                    @Override
-                    public void accept(Object obj) {
-                        visibleStates[0] = ((Boolean) obj).booleanValue();
-                        boolean finalVisible = getFinalVisibleState.apply(null).booleanValue();
-                        XposedHelpers.callMethod(stateFlow, "setValue", finalVisible ? Boolean.TRUE : Boolean.FALSE);
-                    }
-                });
-                if (hideNoDataSim) {
-                    XposedHelpers.callMethod(javaAdapter, "alwaysCollectFlow", dataSubIdFlow, new Consumer() {
-                        @Override
-                        public void accept(Object obj) {
-                            if (obj == null) return;
-                            subIds[0] = ((Integer) obj).intValue();
-                            boolean finalVisible = getFinalVisibleState.apply(null).booleanValue();
-                            XposedHelpers.callMethod(stateFlow, "setValue", finalVisible ? Boolean.TRUE : Boolean.FALSE);
-                        }
-                    });
-                }
-                if (hideWithWifi) {
-                    XposedHelpers.callMethod(javaAdapter, "alwaysCollectFlow", wifiAvailableFlow, new Consumer() {
-                        @Override
-                        public void accept(Object obj) {
-                            visibleStates[1] = ((Boolean) obj).booleanValue();
-                            boolean finalVisible = getFinalVisibleState.apply(null).booleanValue();
-                            XposedHelpers.callMethod(stateFlow, "setValue", finalVisible ? Boolean.TRUE : Boolean.FALSE);
-                        }
-                    });
-                }
-            }
-        });
+    public static void HideSignalIconsHook(PackageReadyParam lpparam) {
+        MobileSignalVisibility.install(lpparam.getClassLoader(),
+                MainModule.mPrefs.getBoolean("system_statusbaricons_signal"),
+                MainModule.mPrefs.getBoolean("system_statusbaricons_signal_wificonnected"),
+                MainModule.mPrefs.getBoolean("system_statusbaricons_sim_nodata"));
     }
 
     private static boolean checkSlot(String slotName) {
