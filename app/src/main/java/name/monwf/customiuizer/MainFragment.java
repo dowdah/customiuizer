@@ -33,6 +33,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import name.monwf.customiuizer.prefs.PreferenceEx;
 import name.monwf.customiuizer.subs.CategorySelector;
 import name.monwf.customiuizer.subs.Controls;
+import name.monwf.customiuizer.subs.EuFixer;
 import name.monwf.customiuizer.subs.Launcher;
 import name.monwf.customiuizer.subs.System;
 import name.monwf.customiuizer.subs.Various;
@@ -48,6 +49,7 @@ public class MainFragment extends PreferenceFragmentBase {
 	public Launcher prefLauncher = new Launcher();
 	public Controls prefControls = new Controls();
 	public Various prefVarious = new Various();
+	public EuFixer prefEuFixer = new EuFixer();
 	private Menu mActionMenu;
 	private RecyclerView listView = null;
 	private ListView resultView = null;
@@ -349,6 +351,9 @@ public class MainFragment extends PreferenceFragmentBase {
 				return false;
 			case "pref_key_various":
 				openSubFragment(prefVarious, bundle, AppHelper.SettingsType.Preference, AppHelper.ActionBarType.HomeUp, R.string.various_mods, R.xml.prefs_various);
+				return false;
+			case "pref_key_eufixer":
+				openSubFragment(prefEuFixer, bundle, AppHelper.SettingsType.Preference, AppHelper.ActionBarType.HomeUp, R.string.eufixer_mods, R.xml.prefs_eufixer);
 				return false;
 			default:
 				return false;

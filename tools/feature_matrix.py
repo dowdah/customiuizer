@@ -7,9 +7,10 @@ from xml.etree import ElementTree
 ROOT = Path(__file__).resolve().parents[1]
 RES = ROOT / "app/src/main/res"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
-PRODUCT_PREFIXES = ("system_", "controls_", "launcher_", "various_")
+PRODUCT_PREFIXES = ("system_", "controls_", "launcher_", "various_", "eufixer_")
 DEVICES = {
     "controls": "系统框架 / SystemUI / 桌面（按功能）",
+    "eufixer": "系统框架 / 天气 / 负一屏 / 设置 / XMSF / 三方应用（按功能）",
     "launcher": "小米桌面 / 壁纸（按功能）",
     "system": "SystemUI / 系统框架 / 系统应用（按功能）",
     "various": "系统框架 / 对应系统应用",
@@ -44,6 +45,14 @@ TARGETS = {
     "system_statusbar_batterytempandcurrent": "SystemUI 状态栏",
     "system_netspeed_independent": "SystemUI 右侧状态栏",
     "system_statusbaricons_volte": "SystemUI 运营商策略",
+    "eufixer_power_shortcut": "系统框架 (android)",
+    "eufixer_weather_fix": "小米天气 (com.miui.weather2)",
+    "eufixer_assistant_fix": "负一屏 / 小部件 (com.miui.personalassistant)",
+    "eufixer_singapore_locale_fix": "系统设置 (com.android.settings)",
+    "eufixer_xmsf_china_fix": "小米服务框架 (com.xiaomi.xmsf)",
+    "eufixer_xmsf_block_gaid": "小米服务框架 (com.xiaomi.xmsf)",
+    "eufixer_chatgpt_notif_preview": "ChatGPT (com.openai.chatgpt)",
+    "eufixer_telegram_wal_fix": "Telegram (org.telegram.messenger/.web)",
 }
 SOURCE_HOOKS = {
     "controls_gesture_double_backtap": "先在系统设置指定双击动作。启用系统框架后轻敲两下，验证只执行所选动作",
@@ -167,7 +176,7 @@ def rows():
         for node in ElementTree.parse(file).iter():
             raw = attribute(node, "key")
             key = raw.removeprefix("pref_key_")
-            if raw == key or not key.startswith(PRODUCT_PREFIXES) or node.tag.endswith("Category"):
+            if raw == key or not key.startswith(PRODUCT_PREFIXES) or key.startswith("eufixer_ui_") or node.tag.endswith("Category"):
                 continue
             title = attribute(node, "title", key)
             title = strings.get(title.removeprefix("@string/"), title)

@@ -85,7 +85,7 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
 
     private void reconcile() {
         try {
-            updateFrameworkScopeModes();
+            clearLegacyLimitedFrameworkFlags();
             if (reconcileOnce(local::getAll, () -> FreshRemotePreferences.open(service, GROUP), unacknowledged)) {
                 status.postValue(Status.SYNCED);
             } else {
@@ -98,23 +98,14 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
         }
     }
 
-    private void updateFrameworkScopeModes() {
-        if (ChargingWakePolicy.hasFrameworkScope(service.getScope())) return;
-        boolean noWake = ChargingWakePolicy.NO_WAKE.equals(
-                local.getString(ChargingWakePolicy.MODE, ChargingWakePolicy.DEFAULT));
-        boolean backTap = local.getInt("pref_key_controls_gesture_double_backtap_action", 1) > 1
-                || local.getInt("pref_key_controls_gesture_triple_backtap_action", 1) > 1;
+    private void clearLegacyLimitedFrameworkFlags() {
+        boolean hasChargeFlag = local.contains(ChargingWakePolicy.LIMITED_FRAMEWORK);
+        boolean hasBackTapFlag = local.contains(LIMITED_BACK_TAP_SCOPE);
+        if (!hasChargeFlag && !hasBackTapFlag) return;
         SharedPreferences.Editor editor = local.edit();
-        boolean changed = setLimitedScope(editor, ChargingWakePolicy.LIMITED_FRAMEWORK, noWake);
-        changed |= setLimitedScope(editor, LIMITED_BACK_TAP_SCOPE, backTap);
-        if (changed) editor.apply();
-    }
-
-    private boolean setLimitedScope(SharedPreferences.Editor editor, String key, boolean enabled) {
-        if (local.getBoolean(key, false) == enabled) return false;
-        if (enabled) editor.putBoolean(key, true);
-        else editor.remove(key);
-        return true;
+        if (hasChargeFlag) editor.remove(ChargingWakePolicy.LIMITED_FRAMEWORK);
+        if (hasBackTapFlag) editor.remove(LIMITED_BACK_TAP_SCOPE);
+        editor.apply();
     }
 
     static boolean reconcileOnce(Supplier<Map<String, ?>> local, Supplier<SharedPreferences> openRemote,
@@ -152,9 +143,10 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
 
     public static boolean isFeatureKey(String key) {
         return !key.equals("pref_key_systemui_restart_time")
+                && !key.startsWith("pref_key_eufixer_ui_")
                 && (key.startsWith("pref_key_system_") || key.startsWith("pref_key_systemui_")
                 || key.startsWith("pref_key_controls_") || key.startsWith("pref_key_launcher_")
-                || key.startsWith("pref_key_various_"));
+                || key.startsWith("pref_key_various_") || key.startsWith("pref_key_eufixer_"));
     }
 
     @SuppressWarnings("unchecked")

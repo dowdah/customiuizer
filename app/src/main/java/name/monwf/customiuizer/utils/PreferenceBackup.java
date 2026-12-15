@@ -39,6 +39,7 @@ public final class PreferenceBackup {
         R.xml.prefs_system_statusbar_clock, R.xml.prefs_system_statusbar_mobilesignal, R.xml.prefs_system_statusbar_righticons,
         R.xml.prefs_system_statusbar_showdevicetemperature, R.xml.prefs_system_statusbarcontrols, R.xml.prefs_system_visualizer,
         R.xml.prefs_various, R.xml.prefs_various_calluibright, R.xml.prefs_various_hiddenfeatures,
+        R.xml.prefs_eufixer,
     };
 
     private PreferenceBackup() {

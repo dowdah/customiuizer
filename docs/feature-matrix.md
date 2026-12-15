@@ -1,6 +1,6 @@
 # Android 16 功能测试矩阵
 
-公开源码共登记 595 个设置入口，对应 569 个不同设置键，含子项和默认关闭项。
+公开源码共登记 603 个设置入口，对应 577 个不同设置键，含子项和默认关闭项。
 组件名含斜杠的行需要在实测时记录具体进程。现装测试版、维护版的观测结果见 [实机报告](nuwa-compatibility.md)。
 
 | 页面 | 项目 | 设置键 | 默认值 | 目标组件 | 触发及预期 | 状态 |
@@ -54,6 +54,14 @@
 | prefs_controls_cat | 音量键 | controls_cat_volume | — | 系统框架 / SystemUI / 桌面（按功能） | 切换本项，复现并比较 音量键 | 静态登记，待实机 |
 | prefs_controls_cat | 导航栏 | controls_cat_navbar | — | 系统框架 / SystemUI / 桌面（按功能） | 切换本项，复现并比较 导航栏 | 静态登记，待实机 |
 | prefs_controls_cat | 全面屏导航手势 | controls_cat_fsg | — | 系统框架 / SystemUI / 桌面（按功能） | 切换本项，复现并比较 全面屏导航手势 | 静态登记，待实机 |
+| prefs_eufixer | 双击电源键唤起小米智能卡 | eufixer_power_shortcut | false | 系统框架 (android) | 切换本项，复现并比较 双击电源键唤起小米智能卡 | 静态登记，待实机 |
+| prefs_eufixer | 修复天气国内定位与数据源 | eufixer_weather_fix | false | 小米天气 (com.miui.weather2) | 切换本项，复现并比较 修复天气国内定位与数据源 | 静态登记，待实机 |
+| prefs_eufixer | 解除小部件商店重定向劫持 | eufixer_assistant_fix | false | 负一屏 / 小部件 (com.miui.personalassistant) | 切换本项，复现并比较 解除小部件商店重定向劫持 | 静态登记，待实机 |
+| prefs_eufixer | 解锁新加坡简体中文 (zh-Hans-SG) | eufixer_singapore_locale_fix | false | 系统设置 (com.android.settings) | 切换本项，复现并比较 解锁新加坡简体中文 (zh-Hans-SG) | 静态登记，待实机 |
+| prefs_eufixer | 国行小米推送重定向 (XMSF) | eufixer_xmsf_china_fix | false | 小米服务框架 (com.xiaomi.xmsf) | 切换本项，复现并比较 国行小米推送重定向 (XMSF) | 静态登记，待实机 |
+| prefs_eufixer | 屏蔽 XMSF 上报 Google 广告 ID | eufixer_xmsf_block_gaid | false | 小米服务框架 (com.xiaomi.xmsf) | 开启 eufixer_xmsf_china_fix 后，切换本项并比较 屏蔽 XMSF 上报 Google 广告 ID | 静态登记，待实机 |
+| prefs_eufixer | 恢复 ChatGPT 通知正文显示 | eufixer_chatgpt_notif_preview | false | ChatGPT (com.openai.chatgpt) | 切换本项，复现并比较 恢复 ChatGPT 通知正文显示 | 静态登记，待实机 |
+| prefs_eufixer | 修复 Telegram SQLite WAL 崩溃 | eufixer_telegram_wal_fix | false | Telegram (org.telegram.messenger/.web) | 切换本项，复现并比较 修复 Telegram SQLite WAL 崩溃 | 静态登记，待实机 |
 | prefs_launcher | 文件夹 | launcher_cat_folders | — | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 文件夹 | 静态登记，待实机 |
 | prefs_launcher | 自动关闭文件夹 | launcher_closefolders | 1 | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 自动关闭文件夹 | 静态登记，待实机 |
 | prefs_launcher | 文件夹排列数量 | launcher_folder_cols | 3 | 小米桌面 / 壁纸（按功能） | 切换本项，复现并比较 文件夹排列数量 | 0.1.23 实机确认文件夹布局 Hook 加载，开关对照待实机 |

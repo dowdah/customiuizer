@@ -26,6 +26,14 @@ import name.monwf.customiuizer.mods.PackagePermissions;
 import name.monwf.customiuizer.mods.System;
 import name.monwf.customiuizer.mods.SystemUI;
 import name.monwf.customiuizer.mods.Various;
+import name.monwf.customiuizer.mods.eufixer.ChatGptNotificationHook;
+import name.monwf.customiuizer.mods.eufixer.EuFixerPrefs;
+import name.monwf.customiuizer.mods.eufixer.PersonalAssistantHook;
+import name.monwf.customiuizer.mods.eufixer.PowerShortcutHook;
+import name.monwf.customiuizer.mods.eufixer.SettingsLanguageHook;
+import name.monwf.customiuizer.mods.eufixer.TelegramSqliteWalHook;
+import name.monwf.customiuizer.mods.eufixer.WeatherLocationHook;
+import name.monwf.customiuizer.mods.eufixer.XmsfChinaPushHook;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHook;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHookParam;
 import name.monwf.customiuizer.mods.utils.ModuleHelper;
@@ -103,11 +111,8 @@ public class MainModule extends XposedModule {
                 || mPrefs.getInt("controls_gesture_triple_backtap_action", 1) > 1) {
             Controls.BackTapHook(lpparam);
         }
-        if (mPrefs.getBoolean(ChargingWakePolicy.LIMITED_FRAMEWORK)
-                || mPrefs.getBoolean(PreferenceSync.LIMITED_BACK_TAP_SCOPE)) {
-            watchPreferenceChange();
-            XposedHelpers.log("System framework scope limited to Nuwa charge wake and back tap");
-            return;
+        if (mPrefs.getBoolean(EuFixerPrefs.KEY_POWER_SHORTCUT)) {
+            PowerShortcutHook.install(lpparam);
         }
         PackagePermissions.hook(lpparam);
         GlobalActions.setupGlobalActions(lpparam);
@@ -191,6 +196,32 @@ public class MainModule extends XposedModule {
 
         ModuleHelper.currentPackageName = lpparam.getPackageName();
         initPrefs();
+
+        if ("com.miui.weather2".equals(pkg)) {
+            WeatherLocationHook.install(lpparam);
+            watchPreferenceChange();
+            return;
+        }
+        if ("com.miui.personalassistant".equals(pkg)) {
+            PersonalAssistantHook.install(lpparam);
+            watchPreferenceChange();
+            return;
+        }
+        if (XmsfChinaPushHook.TARGET_PACKAGE.equals(pkg)) {
+            XmsfChinaPushHook.install(lpparam, processName);
+            watchPreferenceChange();
+            return;
+        }
+        if ("org.telegram.messenger".equals(pkg) || "org.telegram.messenger.web".equals(pkg)) {
+            TelegramSqliteWalHook.install(lpparam);
+            watchPreferenceChange();
+            return;
+        }
+        if (ChatGptNotificationHook.TARGET_PACKAGE.equals(pkg)) {
+            ChatGptNotificationHook.install(lpparam, processName);
+            watchPreferenceChange();
+            return;
+        }
 
         if (pkg.equals("com.baidu.input")
             || pkg.equals("com.baidu.input_mi")
@@ -559,6 +590,8 @@ public class MainModule extends XposedModule {
             if (mPrefs.getBoolean("system_wifipassword")) {
                 System.ViewWifiPasswordHook(lpparam);
             }
+            SettingsLanguageHook.install(lpparam);
+            watchPreferenceChange();
         }
 
         if (pkg.equals("com.miui.packageinstaller")) {

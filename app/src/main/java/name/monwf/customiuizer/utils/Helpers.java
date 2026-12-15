@@ -641,6 +641,9 @@ public class Helpers {
         } else if (xmlResId == R.xml.prefs_various) {
             catResId = R.string.various_mods;
             catPrefKey = ModData.ModCat.pref_key_various;
+        } else if (xmlResId == R.xml.prefs_eufixer) {
+            catResId = R.string.eufixer_mods;
+            catPrefKey = ModData.ModCat.pref_key_eufixer;
         }
 
         try (XmlResourceParser xml = res.getXml(xmlResId)) {
@@ -695,6 +698,7 @@ public class Helpers {
         parsePrefXml(context, R.xml.prefs_launcher);
         parsePrefXml(context, R.xml.prefs_controls);
         parsePrefXml(context, R.xml.prefs_various);
+        parsePrefXml(context, R.xml.prefs_eufixer);
     }
 
     public static void performLightVibration(Context context) {

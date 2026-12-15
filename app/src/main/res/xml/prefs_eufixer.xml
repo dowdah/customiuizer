@@ -1,0 +1,117 @@
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+	xmlns:miuizer="http://schemas.android.com/apk/res-auto"
+	android:layout_width="match_parent"
+	android:layout_height="match_parent"
+	android:key="pref_key_eufixer">
+
+	<name.monwf.customiuizer.prefs.PreferenceCategoryEx
+		android:title="@string/eufixer_cat_smartcards" />
+
+	<name.monwf.customiuizer.prefs.PreferenceEx
+		android:key="pref_key_eufixer_ui_smartcards_status"
+		android:title="@string/eufixer_smart_cards_title"
+		android:summary="@string/eufixer_smart_cards_checking"
+		android:persistent="false" />
+
+	<name.monwf.customiuizer.prefs.CheckBoxPreferenceEx
+		android:key="pref_key_eufixer_power_shortcut"
+		android:title="@string/eufixer_power_shortcut_title"
+		android:summary="@string/eufixer_power_shortcut_summ"
+		android:defaultValue="false" />
+
+	<name.monwf.customiuizer.prefs.PreferenceCategoryEx
+		android:title="@string/eufixer_cat_weather_assistant" />
+
+	<name.monwf.customiuizer.prefs.CheckBoxPreferenceEx
+		android:key="pref_key_eufixer_weather_fix"
+		android:title="@string/eufixer_weather_fix_title"
+		android:summary="@string/eufixer_weather_fix_summ"
+		android:defaultValue="false" />
+
+	<name.monwf.customiuizer.prefs.PreferenceEx
+		android:key="pref_key_eufixer_ui_restart_weather"
+		android:title="@string/eufixer_btn_restart_weather"
+		android:summary="@string/eufixer_btn_restart_weather_desc"
+		android:persistent="false" />
+
+	<name.monwf.customiuizer.prefs.CheckBoxPreferenceEx
+		android:key="pref_key_eufixer_assistant_fix"
+		android:title="@string/eufixer_assistant_fix_title"
+		android:summary="@string/eufixer_assistant_fix_summ"
+		android:defaultValue="false" />
+
+	<name.monwf.customiuizer.prefs.PreferenceEx
+		android:key="pref_key_eufixer_ui_restart_assistant"
+		android:title="@string/eufixer_btn_restart_assistant"
+		android:summary="@string/eufixer_btn_restart_assistant_desc"
+		android:persistent="false" />
+
+	<name.monwf.customiuizer.prefs.PreferenceCategoryEx
+		android:title="@string/eufixer_cat_language" />
+
+	<name.monwf.customiuizer.prefs.CheckBoxPreferenceEx
+		android:key="pref_key_eufixer_singapore_locale_fix"
+		android:title="@string/eufixer_singapore_locale_title"
+		android:summary="@string/eufixer_singapore_locale_summ"
+		android:defaultValue="false" />
+
+	<name.monwf.customiuizer.prefs.PreferenceEx
+		android:key="pref_key_eufixer_ui_apply_sg_locale"
+		android:title="@string/eufixer_btn_apply_sg_locale"
+		android:summary="@string/eufixer_btn_apply_sg_locale_desc"
+		android:persistent="false" />
+
+	<name.monwf.customiuizer.prefs.PreferenceEx
+		android:key="pref_key_eufixer_ui_restart_settings"
+		android:title="@string/eufixer_btn_restart_settings"
+		android:summary="@string/eufixer_btn_restart_settings_desc"
+		android:persistent="false" />
+
+	<name.monwf.customiuizer.prefs.PreferenceCategoryEx
+		android:title="@string/eufixer_cat_push_apps" />
+
+	<name.monwf.customiuizer.prefs.PreferenceEx
+		android:key="pref_key_eufixer_ui_xmsf_status"
+		android:title="@string/eufixer_xmsf_status_title"
+		android:summary="@string/eufixer_xmsf_status_missing"
+		android:persistent="false" />
+
+	<name.monwf.customiuizer.prefs.CheckBoxPreferenceEx
+		android:key="pref_key_eufixer_xmsf_china_fix"
+		android:title="@string/eufixer_xmsf_china_fix_title"
+		android:summary="@string/eufixer_xmsf_china_fix_summ"
+		android:defaultValue="false" />
+
+	<name.monwf.customiuizer.prefs.CheckBoxPreferenceEx
+		android:key="pref_key_eufixer_xmsf_block_gaid"
+		android:title="@string/eufixer_xmsf_block_gaid_title"
+		android:summary="@string/eufixer_xmsf_block_gaid_summ"
+		android:dependency="pref_key_eufixer_xmsf_china_fix"
+		miuizer:indentLevel="1"
+		android:defaultValue="false" />
+
+	<name.monwf.customiuizer.prefs.PreferenceEx
+		android:key="pref_key_eufixer_ui_reset_xmsf"
+		android:title="@string/eufixer_btn_reset_xmsf_push"
+		android:summary="@string/eufixer_btn_reset_xmsf_push_desc"
+		android:persistent="false" />
+
+	<name.monwf.customiuizer.prefs.PreferenceEx
+		android:key="pref_key_eufixer_ui_clean_mipush"
+		android:title="@string/eufixer_btn_clean_client_mipush"
+		android:summary="@string/eufixer_btn_clean_client_mipush_desc"
+		android:persistent="false" />
+
+	<name.monwf.customiuizer.prefs.CheckBoxPreferenceEx
+		android:key="pref_key_eufixer_chatgpt_notif_preview"
+		android:title="@string/eufixer_chatgpt_notif_preview_title"
+		android:summary="@string/eufixer_chatgpt_notif_preview_summ"
+		android:defaultValue="false" />
+
+	<name.monwf.customiuizer.prefs.CheckBoxPreferenceEx
+		android:key="pref_key_eufixer_telegram_wal_fix"
+		android:title="@string/eufixer_telegram_wal_fix_title"
+		android:summary="@string/eufixer_telegram_wal_fix_summ"
+		android:defaultValue="false" />
+
+</PreferenceScreen>

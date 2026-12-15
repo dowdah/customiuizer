@@ -6,7 +6,8 @@ public class ModData {
 		pref_key_system,
 		pref_key_launcher,
 		pref_key_controls,
-		pref_key_various
+		pref_key_various,
+		pref_key_eufixer
 	}
 
 	public String title;

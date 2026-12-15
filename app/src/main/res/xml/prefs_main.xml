@@ -25,6 +25,9 @@
 		<name.monwf.customiuizer.prefs.PreferenceEx
 			android:title="@string/various_mods"
 			android:key="pref_key_various" />
+		<name.monwf.customiuizer.prefs.PreferenceEx
+			android:title="@string/eufixer_mods"
+			android:key="pref_key_eufixer" />
 	</name.monwf.customiuizer.prefs.PreferenceCategoryEx>
 
 	<name.monwf.customiuizer.prefs.PreferenceCategoryEx

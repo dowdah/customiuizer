@@ -32,6 +32,19 @@
 
     <uses-permission android:name="android.permission.BIND_APPWIDGET"
         tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.CHANGE_CONFIGURATION"
+        tools:ignore="ProtectedPermissions" />
+
+    <queries>
+        <package android:name="eu.xiaomi.ext" />
+        <package android:name="com.android.nfc" />
+        <package android:name="com.miui.tsmclient" />
+        <package android:name="com.miui.nextpay" />
+        <package android:name="com.mipay.wallet" />
+        <package android:name="com.xiaomi.xmsf" />
+        <package android:name="com.miui.weather2" />
+        <package android:name="com.miui.personalassistant" />
+    </queries>
 
     <application
         android:hasFragileUserData="true"

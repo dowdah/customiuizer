@@ -1477,4 +1477,14 @@ public final class XposedHelpers {
         }
     }
 
+    public static boolean deoptimize(java.lang.reflect.Executable executable) {
+        if (moduleInst == null || executable == null) return false;
+        try {
+            return moduleInst.deoptimize(executable);
+        } catch (Throwable t) {
+            log("Deoptimize failed for " + executable + ": " + t);
+            return false;
+        }
+    }
+
 }

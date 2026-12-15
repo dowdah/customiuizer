@@ -14,6 +14,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
+import name.monwf.customiuizer.mods.eufixer.EuFixerPrefs;
+
 import org.junit.Test;
 
 public final class PreferenceSyncTest {
@@ -94,17 +96,38 @@ public final class PreferenceSyncTest {
     }
 
     @Test
-    public void syncsBackTapActionAndClearsItsTemporaryScopeFlag() {
+    public void syncsBackTapActionWithoutLimitedScopeFlag() {
         String action = "pref_key_controls_gesture_double_backtap_action";
-        String flag = PreferenceSync.LIMITED_BACK_TAP_SCOPE;
         var remote = new FakeRemote();
         var pending = new HashSet<String>();
-        var local = new AtomicReference<Map<String, ?>>(Map.of(action, 6, flag, true));
+        var local = new AtomicReference<Map<String, ?>>(Map.of(action, 6));
         assertTrue(PreferenceSync.reconcileOnce(local::get, remote::open, pending));
-        assertEquals(Map.of(action, 6, flag, true), remote.saved);
+        assertEquals(Map.of(action, 6), remote.saved);
         local.set(Map.of(action, 1));
         assertTrue(PreferenceSync.reconcileOnce(local::get, remote::open, pending));
         assertEquals(Map.of(action, 1), remote.saved);
+    }
+
+    @Test
+    public void syncsAllEuFixerFeatureKeysAndExcludesUiActionKeys() {
+        Map<String, Object> desired = new HashMap<>();
+        for (String key : EuFixerPrefs.ALL_FEATURE_KEYS) {
+            assertTrue("Expected feature key: " + key, PreferenceSync.isFeatureKey(key));
+            desired.put(key, true);
+        }
+        desired.put("pref_key_eufixer_ui_smartcards_status", "ready");
+        desired.put("pref_key_eufixer_ui_restart_weather", "clicked");
+        assertFalse(PreferenceSync.isFeatureKey("pref_key_eufixer_ui_smartcards_status"));
+        assertFalse(PreferenceSync.isFeatureKey("pref_key_eufixer_ui_restart_weather"));
+
+        var remote = new FakeRemote();
+        var pending = new HashSet<String>();
+        assertTrue(PreferenceSync.reconcileOnce(() -> desired, remote::open, pending));
+        assertEquals(EuFixerPrefs.ALL_FEATURE_KEYS.size(), remote.saved.size());
+        for (String key : EuFixerPrefs.ALL_FEATURE_KEYS) {
+            assertEquals(Boolean.TRUE, remote.saved.get(key));
+        }
+        assertFalse(remote.saved.containsKey("pref_key_eufixer_ui_smartcards_status"));
     }
 
     private static final class FakeRemote {
