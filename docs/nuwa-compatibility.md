@@ -11,7 +11,7 @@ GitHub 已发布版本为 [`v0.1.22-nuwa`](https://github.com/dowdah/customiuize
 - **功能开关统一接入 `PreferenceSync`**：全部 8 项欧改功能（`pref_key_eufixer_*`）均提供独立开关、默认关闭，并纳入 `pengeek-settings-v1` 备份与首页「欧改适配」独立设置页（含小米智能卡、XMSF 版本状态检查及 6 项 Root 运维操作）。
 - **系统框架受限标志解除**：移除 `LIMITED_FRAMEWORK` / `LIMITED_BACK_TAP_SCOPE` 提前拦截，勾选 `android` 后各系统框架 Hook 均由其自身配置开关独立控制。
 - **专属进程早退分流**：在 `MainModule.onPackageReady` 对天气、负一屏、XMSF、Telegram 与 ChatGPT 做早退路由，避免加载米客其余全局或状态栏 Hook。
-- **推荐作用域扩展**：`scope.list` 收录全部 11 个受支持包名（含 `android`、`com.android.settings`、`com.miui.home`、`com.miui.weather2`、`com.miui.personalassistant`、`com.xiaomi.xmsf`、`org.telegram.messenger`、`org.telegram.messenger.web`、`com.openai.chatgpt`）。
+- **推荐作用域扩展**：`scope.list` 收录全部 11 个受支持包名（含 `system`、`com.android.settings`、`com.miui.home`、`com.miui.weather2`、`com.miui.personalassistant`、`com.xiaomi.xmsf`、`org.telegram.messenger`、`org.telegram.messenger.web`、`com.openai.chatgpt`）。
 
 ## 0.1.23-nuwa 本地签名候选包
 
