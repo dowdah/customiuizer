@@ -1112,6 +1112,8 @@
     <string name="scope_pending">Needs verification: %1$s (the current input method cannot confirm the required app)</string>
     <string name="scope_list_separator">", "</string>
     <string name="scope_required_prefix">"Required scopes: "</string>
+    <string name="scope_gboard_pending">Gboard (verify scope)</string>
+    <string name="scope_ime_pending">Supported input method (verify scope)</string>
     <string name="scope_target_separator">"; "</string>
     <string name="scope_restart_app">Restart the target app</string>
     <string name="scope_restart_system">System reboot required</string>

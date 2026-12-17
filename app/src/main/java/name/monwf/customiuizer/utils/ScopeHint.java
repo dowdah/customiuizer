@@ -112,13 +112,21 @@ public final class ScopeHint {
     public static String targetHint(Set<String> packages, Function<String, String> packageLabel,
                                     String requiredPrefix, String labelSeparator,
                                     String targetSeparator, String restartApp, String restartSystem) {
-        if (packages == null || packages.isEmpty()) return "";
+        return targetHint(packages, packageLabel, "", requiredPrefix, labelSeparator, targetSeparator,
+                restartApp, restartSystem);
+    }
+
+    public static String targetHint(Set<String> packages, Function<String, String> packageLabel,
+                                    String pendingIme, String requiredPrefix, String labelSeparator,
+                                    String targetSeparator, String restartApp, String restartSystem) {
+        if (packages == null) return "";
         List<String> labels = new ArrayList<>(packages.size());
         for (String pkg : packages) {
             if (pkg == null || pkg.isEmpty()) continue;
             String label = packageLabel == null ? null : packageLabel.apply(pkg);
             labels.add(label == null || label.isEmpty() ? pkg : label);
         }
+        if (pendingIme != null && !pendingIme.isEmpty()) labels.add(pendingIme);
         String joined = joinDistinct(labels, labelSeparator);
         if (joined.isEmpty()) return "";
         String restart = SYSTEM.equals(action(true, packages)) ? restartSystem : restartApp;

@@ -22,6 +22,27 @@ public final class ScopeHintTest {
     private static final String HOME = "com.miui.home";
 
     @Test
+    public void unresolvedInputRowsKeepAnExplanationEvenWhenDisabled() {
+        String gboard = "pref_key_various_gboardpadding_port";
+        String cursor = "pref_key_controls_nonavbar_fix_inputmethod";
+        String sogou = "com.sohu.inputmethod.sogou";
+        assertTrue(ScopeAudit.packagesFor(gboard, Map.of(), sogou).isEmpty());
+        assertEquals(ScopeAudit.InputHint.GBOARD, ScopeAudit.inputHint(gboard, sogou));
+        assertEquals(ScopeAudit.InputHint.GBOARD, ScopeAudit.inputHint("pref_key_various_gboardpadding_land", null));
+        assertEquals(ScopeAudit.InputHint.SUPPORTED, ScopeAudit.inputHint(cursor, null));
+        assertEquals(ScopeAudit.InputHint.SUPPORTED, ScopeAudit.inputHint(cursor, "unknown.ime"));
+        assertEquals(ScopeAudit.InputHint.NONE, ScopeAudit.inputHint(cursor, sogou));
+        assertEquals(ScopeAudit.InputHint.NONE, ScopeAudit.inputHint(gboard, "com.google.android.inputmethod.latin"));
+        assertEquals(ScopeAudit.InputHint.NONE, ScopeAudit.inputHint("pref_key_unknown", null));
+        assertEquals("目标：Gboard（待核对）；重启应用", ScopeHint.targetHint(Set.of(), null,
+                "Gboard（待核对）", "目标：", "、", "；", "重启应用", "重启系统"));
+        assertEquals("目标：系统界面、输入法（待核对）；重启应用", ScopeHint.targetHint(Set.of(SYSTEMUI),
+                p -> "系统界面", "输入法（待核对）", "目标：", "、", "；", "重启应用", "重启系统"));
+        assertEquals(Set.of(gboard), ScopeAudit.unresolved(Map.of(gboard, 12,
+                "pref_key_various_gboardpadding_land", 0), sogou));
+    }
+
+    @Test
     public void staleAndRestart() {
         assertFalse(ScopeHint.accept(3, 2));
         assertEquals("UNKNOWN", ScopeHint.action(false, Set.of()));

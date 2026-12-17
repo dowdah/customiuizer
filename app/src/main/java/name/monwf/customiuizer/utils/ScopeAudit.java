@@ -194,6 +194,19 @@ public final class ScopeAudit {
         return packages(fullKey, prefs == null ? Map.of() : prefs, normalizeIme(ime), true);
     }
 
+    public enum InputHint { NONE, GBOARD, SUPPORTED }
+
+    /** Explain an unresolved row without treating a placeholder as a granted or missing package. */
+    public static InputHint inputHint(String fullKey, String ime) {
+        if (fullKey == null || !fullKey.startsWith(PREFIX)) return InputHint.NONE;
+        String current = normalizeIme(ime);
+        for (Rule rule : lookupRules(fullKey)) {
+            if (rule.dynamic == Dynamic.GBOARD_IME && !isGboard(current)) return InputHint.GBOARD;
+            if (rule.dynamic == Dynamic.SUPPORTED_IME && !isSupportedIme(current)) return InputHint.SUPPORTED;
+        }
+        return InputHint.NONE;
+    }
+
     private static Set<String> packages(String fullKey, Map<String, ?> prefs, String ime,
                                         boolean resolveDynamic) {
         if (fullKey == null || !fullKey.startsWith(PREFIX)) return Set.of();

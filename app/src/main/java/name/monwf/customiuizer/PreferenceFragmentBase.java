@@ -138,8 +138,12 @@ public class PreferenceFragmentBase extends PreferenceFragmentCompat {
         Map<String, Object> effective = state == null ? Map.of() : state.effectivePreferences();
         String ime = state == null ? null : state.ime();
         Set<String> packages = ScopeAudit.packagesFor(key, effective, ime);
-        if (packages.isEmpty()) return;
-        String hint = ScopeHint.targetHint(packages, this::scopePackageLabel,
+        String pendingIme = switch (ScopeAudit.inputHint(key, ime)) {
+            case GBOARD -> getString(R.string.scope_gboard_pending);
+            case SUPPORTED -> getString(R.string.scope_ime_pending);
+            case NONE -> "";
+        };
+        String hint = ScopeHint.targetHint(packages, this::scopePackageLabel, pendingIme,
                 getString(R.string.scope_required_prefix),
                 getString(R.string.scope_list_separator),
                 getString(R.string.scope_target_separator),

@@ -1078,6 +1078,8 @@
     <string name="scope_pending">待核对：%1$s（当前输入法无法确认所需应用）</string>
     <string name="scope_list_separator">、</string>
     <string name="scope_required_prefix">所需作用域：</string>
+    <string name="scope_gboard_pending">Gboard（待核对）</string>
+    <string name="scope_ime_pending">受支持的输入法（待核对）</string>
     <string name="scope_target_separator">；</string>
     <string name="scope_restart_app">重新启动目标应用</string>
     <string name="scope_restart_system">需重启系统</string>
