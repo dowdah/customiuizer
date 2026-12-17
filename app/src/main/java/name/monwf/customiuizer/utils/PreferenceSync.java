@@ -1,12 +1,14 @@
 package name.monwf.customiuizer.utils;
 
 import android.content.SharedPreferences;
+import android.provider.Settings;
 
 import androidx.annotation.Keep;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -30,6 +32,8 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
 
     private final SharedPreferences local;
     private final MutableLiveData<Status> status = new MutableLiveData<>(Status.DISCONNECTED);
+    private final ScopeAudit.Tracker scopeTracker = new ScopeAudit.Tracker();
+    private final MutableLiveData<ScopeAudit.Snapshot> scope = new MutableLiveData<>(scopeTracker.snapshot());
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
     private final Set<String> unacknowledged = new HashSet<>();
     @Keep // Android keeps only a weak reference; the release shrinker must retain the owner field.
@@ -50,8 +54,22 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
         return status;
     }
 
+    public LiveData<ScopeAudit.Snapshot> scope() {
+        return scope;
+    }
+
     public void requestSync() {
         worker.execute(() -> schedule(BATCH_DELAY_MS));
+    }
+
+    public void refreshScope() {
+        worker.execute(() -> {
+            if (service == null) {
+                publishScope(scopeTracker.snapshot());
+                return;
+            }
+            readScope(scopeTracker.generation());
+        });
     }
 
     @Override
@@ -59,7 +77,10 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
         worker.execute(() -> {
             service = bound;
             AppHelper.moduleActive = true;
+            long binding = scopeTracker.bind();
+            publishScope(scopeTracker.snapshot());
             schedule(0);
+            readScope(binding);
         });
     }
 
@@ -69,8 +90,51 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
             if (service != dead) return;
             service = null;
             AppHelper.moduleActive = false;
+            scopeTracker.disconnect();
+            publishScope(scopeTracker.snapshot());
             schedule(0);
         });
+    }
+
+    private void readScope(long generation) {
+        ScopeAudit.Snapshot next;
+        try {
+            XposedService current = service;
+            if (current == null) {
+                next = scopeTracker.unknown(generation);
+            } else {
+                Set<String> granted = copyScope(current.getScope());
+                next = scopeTracker.publish(generation, granted, local.getAll(), currentIme());
+            }
+        } catch (RuntimeException | LinkageError e) {
+            AppHelper.log("PreferenceSync", "scope: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            next = scopeTracker.unknown(generation);
+        }
+        publishScope(next);
+    }
+
+    private void publishScope(ScopeAudit.Snapshot snapshot) {
+        scope.postValue(snapshot);
+    }
+
+    static Set<String> copyScope(List<String> raw) {
+        return raw == null ? null : new HashSet<>(raw);
+    }
+
+    private static String currentIme() {
+        try {
+            Class<?> activityThread = Class.forName("android.app.ActivityThread");
+            Object application = activityThread.getMethod("currentApplication").invoke(null);
+            if (!(application instanceof android.content.Context context)) return null;
+            String flattened = Settings.Secure.getString(
+                    context.getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
+            if (flattened == null) return null;
+            int separator = flattened.indexOf('/');
+            String pkg = separator >= 0 ? flattened.substring(0, separator) : flattened;
+            return pkg.isEmpty() ? null : pkg;
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private void schedule(long delayMs) {

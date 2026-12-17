@@ -608,3 +608,4 @@
 | prefs_various_hiddenfeatures | 使用统计 | various_appusagestats | — | 系统框架 / 对应系统应用 | 切换本项，复现并比较 使用统计 | 静态登记，待实机 |
 | prefs_various_hiddenfeatures | 应用通知 | various_aospnotif | — | 系统框架 / 对应系统应用 | 切换本项，复现并比较 应用通知 | 静态登记，待实机 |
 | prefs_various_hiddenfeatures | 通知记录 | various_aospnotiflog | — | 系统框架 / 对应系统应用 | 切换本项，复现并比较 通知记录 | 静态登记，待实机 |
+| 作用域诊断（任务 1.1） | 已启用功能对照作用域 | ScopeAudit 注册表 | — | 按实际启用条件登记：通知/控制中心/电池/可视化→SystemUI；桌面/返回/最近→桌面；系统亮度/硬键/分享→系统框架；手机管家四项→手机管家；安装器附加信息→安装器；另按实际条件登记设置、桌面解锁壁纸、分屏、小窗、媒体播放器、光标输入法与动态应用名单 | 首页与设置页读取 LSPosed `getScope()` 后比较；断连、异常或 null 返回为未知（空包列表是已知空作用域）；`scope.list` 新增手机管家与安装器仅为推荐，不代表已授权；本地单测 18 项通过 | 本地实现，待实机 |
