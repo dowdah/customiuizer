@@ -55,7 +55,7 @@ public class PreferenceFragmentBase extends PreferenceFragmentCompat {
     private boolean scopeStale = true;
     private long scopeGeneration = -1;
     private SharedPreferences scopePreferences;
-    private static final int SCOPE_HINT_TAG_KEY = View.generateViewId();
+    private static final int SCOPE_HINT_TAG_KEY = R.id.scope_summary_binding;
     private final SharedPreferences.OnSharedPreferenceChangeListener scopePreferenceListener =
             (preferences, key) -> onScopeInputsChanged();
 
