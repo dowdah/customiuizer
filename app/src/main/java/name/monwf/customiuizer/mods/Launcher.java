@@ -5,6 +5,7 @@ import static name.monwf.customiuizer.mods.utils.XposedHelpers.findClassIfExists
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.BroadcastOptions;
 import android.appwidget.AppWidgetProviderInfo;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
@@ -22,6 +23,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Message;
+import android.os.Process;
 import android.os.SystemClock;
 import android.os.UserHandle;
 import android.provider.MiuiSettings;
@@ -55,6 +57,7 @@ import miui.security.SecurityManager;
 import name.monwf.customiuizer.MainModule;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHook;
+import name.monwf.customiuizer.mods.utils.LauncherConfig;
 import name.monwf.customiuizer.mods.utils.ModuleHelper;
 import name.monwf.customiuizer.mods.utils.ShakeManager;
 import name.monwf.customiuizer.mods.utils.XposedHelpers;
@@ -63,6 +66,40 @@ import name.monwf.customiuizer.utils.Helpers;
 public class Launcher {
 
     private static GestureDetector mDetectorHorizontal;
+    private static final String KEY_CONFIG_RECEIVER = "nuwaLauncherConfigReceiver";
+    private static final String KEY_PRIVACY_RECEIVER = "nuwaLauncherPrivacyReceiver";
+
+    private static void registerLauncherReceiver(Activity act, String key, BroadcastReceiver receiver, IntentFilter filter, int flags) {
+        try {
+            if (XposedHelpers.getAdditionalInstanceField(act, key) != null) return;
+            act.registerReceiver(receiver, filter, flags);
+            XposedHelpers.setAdditionalInstanceField(act, key, receiver);
+        } catch (Throwable t) {
+            XposedHelpers.log(t);
+        }
+    }
+
+    private static void unregisterLauncherReceiver(Activity act, String key) {
+        try {
+            Object existing = XposedHelpers.getAdditionalInstanceField(act, key);
+            if (!(existing instanceof BroadcastReceiver receiver)) return;
+            XposedHelpers.removeAdditionalInstanceField(act, key);
+            act.unregisterReceiver(receiver);
+        } catch (Throwable t) {
+            XposedHelpers.log(t);
+        }
+    }
+
+    private static boolean isTrustedConfigSender(Context context, BroadcastReceiver receiver) {
+        try {
+            int senderUid = receiver.getSentFromUid();
+            if (senderUid == Process.INVALID_UID || !Helpers.modulePkg.equals(receiver.getSentFromPackage())) return false;
+            if (!UserHandle.getUserHandleForUid(senderUid).equals(Process.myUserHandle())) return false;
+            return context.getPackageManager().getApplicationInfo(Helpers.modulePkg, 0).uid == senderUid;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
 
     public static void HomescreenSwipesHook(final PackageReadyParam lpparam) {
         String workspace = "com.miui.home.launcher.Workspace";
@@ -1077,11 +1114,11 @@ public class Launcher {
                     intentFilter.addDataAuthority("233233", null);
                     intentFilter.addDataScheme("android_secret_code");
 
-                    act.registerReceiver(new BroadcastReceiver() {
+                    BroadcastReceiver receiver = new BroadcastReceiver() {
                         @Override
                         public void onReceive(Context context, Intent intent) {
                             try {
-                                if (intent.getAction() == null) return;
+                                if (intent == null || intent.getAction() == null) return;
                                 if ("android.telephony.action.SECRET_CODE".equals(intent.getAction())) {
                                     XposedHelpers.setAdditionalInstanceField(param.getThisObject(), "fromSecretCode", true);
                                     XposedHelpers.callMethod(param.getThisObject(), "startSecurityHide");
@@ -1090,7 +1127,14 @@ public class Launcher {
                                 XposedHelpers.log(t);
                             }
                         }
-                    }, intentFilter);
+                    };
+                    registerLauncherReceiver(act, KEY_PRIVACY_RECEIVER, receiver, intentFilter, 0);
+                }
+            });
+            ModuleHelper.findAndHookMethod("com.miui.home.launcher.Launcher", lpparam.getClassLoader(), "onDestroy", new MethodHook() {
+                @Override
+                protected void after(final MethodHookParam param) throws Throwable {
+                    unregisterLauncherReceiver((Activity)param.getThisObject(), KEY_PRIVACY_RECEIVER);
                 }
             });
         }
@@ -1629,38 +1673,45 @@ public class Launcher {
                 IntentFilter intentFilter = new IntentFilter();
                 intentFilter.addAction(GlobalActions.EVENT_PREFIX + "FETCHAPPCONFIG");
 
-                act.registerReceiver(new BroadcastReceiver() {
+                final BroadcastReceiver receiver = new BroadcastReceiver() {
                     @Override
                     public void onReceive(Context context, Intent intent) {
                         try {
-                            if (intent.getAction() == null) return;
-                            if ((GlobalActions.EVENT_PREFIX + "FETCHAPPCONFIG").equals(intent.getAction())) {
-                                Intent pushIntent = new Intent(GlobalActions.EVENT_PREFIX + "PUSHAPPCONFIG");
-                                pushIntent.setPackage(Helpers.modulePkg);
-                                String datatype = intent.getStringExtra("DATATYPE");
-                                pushIntent.putExtra("DATATYPE", datatype);
-                                if ("privacy".equals(datatype)) {
-                                    SecurityManager mSecurityManager = (SecurityManager) context.getSystemService("security");
-                                    HashMap<Integer, List<String>> privacyAppsMap = new HashMap<>();
-                                    privacyAppsMap.put(0, mSecurityManager.getAllPrivacyApps(0));
-                                    privacyAppsMap.put(999, mSecurityManager.getAllPrivacyApps(999));
-                                    pushIntent.putExtra("privacyAppsMap", privacyAppsMap);
-                                    context.sendBroadcast(pushIntent);
-                                }
-                                else if ("privacy_change".equals(datatype)) {
-                                    int userId = intent.getIntExtra("userId", 0);
-                                    String pkgName = intent.getStringExtra("app");
-                                    boolean privacy = intent.getBooleanExtra("privacy", false);
-                                    SecurityManager mSecurityManager = (SecurityManager) context.getSystemService("security");
-                                    mSecurityManager.setPrivacyApp(pkgName, userId, privacy);
-                                    context.getContentResolver().notifyChange(Uri.parse("content://com.miui.securitycenter.provider/update_privacyapps_icon"), null);
-                                }
+                            if (intent == null || intent.getAction() == null) return;
+                            if (!(GlobalActions.EVENT_PREFIX + "FETCHAPPCONFIG").equals(intent.getAction())) return;
+                            String datatype = intent.getStringExtra("DATATYPE");
+                            int userId = intent.getIntExtra("userId", 0);
+                            if (!LauncherConfig.accept(isTrustedConfigSender(context, this), datatype, userId)) return;
+                            Intent pushIntent = new Intent(GlobalActions.EVENT_PREFIX + "PUSHAPPCONFIG");
+                            pushIntent.setPackage(Helpers.modulePkg);
+                            pushIntent.putExtra("DATATYPE", datatype);
+                            if ("privacy".equals(datatype)) {
+                                SecurityManager mSecurityManager = (SecurityManager) context.getSystemService("security");
+                                HashMap<Integer, List<String>> privacyAppsMap = new HashMap<>();
+                                privacyAppsMap.put(0, mSecurityManager.getAllPrivacyApps(0));
+                                privacyAppsMap.put(999, mSecurityManager.getAllPrivacyApps(999));
+                                pushIntent.putExtra("privacyAppsMap", privacyAppsMap);
+                                context.sendBroadcast(pushIntent, null, BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle());
+                            }
+                            else if ("privacy_change".equals(datatype)) {
+                                String pkgName = intent.getStringExtra("app");
+                                boolean privacy = intent.getBooleanExtra("privacy", false);
+                                SecurityManager mSecurityManager = (SecurityManager) context.getSystemService("security");
+                                mSecurityManager.setPrivacyApp(pkgName, userId, privacy);
+                                context.getContentResolver().notifyChange(Uri.parse("content://com.miui.securitycenter.provider/update_privacyapps_icon"), null);
                             }
                         } catch (Throwable t) {
                             XposedHelpers.log(t);
                         }
                     }
-                }, intentFilter, Context.RECEIVER_EXPORTED);
+                };
+                registerLauncherReceiver(act, KEY_CONFIG_RECEIVER, receiver, intentFilter, Context.RECEIVER_EXPORTED);
+            }
+        });
+        ModuleHelper.findAndHookMethod("com.miui.home.launcher.Launcher", lpparam.getClassLoader(), "onDestroy", new MethodHook() {
+            @Override
+            protected void after(final MethodHookParam param) throws Throwable {
+                unregisterLauncherReceiver((Activity)param.getThisObject(), KEY_CONFIG_RECEIVER);
             }
         });
     }

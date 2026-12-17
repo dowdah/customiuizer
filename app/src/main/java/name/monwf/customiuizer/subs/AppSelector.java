@@ -2,12 +2,15 @@ package name.monwf.customiuizer.subs;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.BroadcastOptions;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.Bundle;
+import android.os.Process;
+import android.os.UserHandle;
 import android.text.TextUtils;
 import android.view.View;
 import android.widget.AdapterView;
@@ -49,10 +52,27 @@ public class AppSelector extends SubFragmentWithSearch {
 	Runnable process = null;
 	HashMap<Integer, ArrayList<String>> mPrivacyAppsMap = null;
 
+	private static boolean isTrustedLauncherSender(Context context, BroadcastReceiver receiver) {
+		try {
+			int senderUid = receiver.getSentFromUid();
+			if (senderUid == Process.INVALID_UID || !"com.miui.home".equals(receiver.getSentFromPackage())) return false;
+			if (!UserHandle.getUserHandleForUid(senderUid).equals(Process.myUserHandle())) return false;
+			return context.getPackageManager().getApplicationInfo("com.miui.home", 0).uid == senderUid;
+		} catch (Throwable t) {
+			return false;
+		}
+	}
+
+	private void sendLauncherConfigRequest(Intent intent) {
+		intent.setPackage("com.miui.home");
+		getValidContext().sendBroadcast(intent, null, BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle());
+	}
+
 	BroadcastReceiver configReceiver = new BroadcastReceiver() {
 		@Override
 		public void onReceive(Context context, Intent intent) {
-			if (intent.getAction().equals(GlobalActions.EVENT_PREFIX + "PUSHAPPCONFIG")) {
+			if (intent != null && (GlobalActions.EVENT_PREFIX + "PUSHAPPCONFIG").equals(intent.getAction())
+					&& isTrustedLauncherSender(context, this)) {
 				String datatype = intent.getStringExtra("DATATYPE");
 				if ("privacy".equals(datatype)) {
 					configFetched = true;
@@ -290,8 +310,7 @@ public class AppSelector extends SubFragmentWithSearch {
 			getValidContext().registerReceiver(configReceiver, new IntentFilter(GlobalActions.EVENT_PREFIX + "PUSHAPPCONFIG"), Context.RECEIVER_EXPORTED);
 			Intent intent = new Intent(GlobalActions.EVENT_PREFIX + "FETCHAPPCONFIG");
 			intent.putExtra("DATATYPE", "privacy");
-			intent.setPackage("com.miui.home");
-			getValidContext().sendBroadcast(intent);
+			sendLauncherConfigRequest(intent);
 		}
 	}
 
@@ -335,7 +354,6 @@ public class AppSelector extends SubFragmentWithSearch {
 		intent.putExtra("app", app.pkgName);
 		intent.putExtra("userId", app.user);
 		intent.putExtra("privacy", privacy);
-		intent.setPackage("com.miui.home");
-		getValidContext().sendBroadcast(intent);
+		sendLauncherConfigRequest(intent);
 	}
 }
