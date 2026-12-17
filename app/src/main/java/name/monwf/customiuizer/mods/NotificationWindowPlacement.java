@@ -228,6 +228,8 @@ final class NotificationWindowPlacement {
         try {
             SharedPreferences preferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE);
             String key = positionKey(position.identity(), position.orientation());
+            WindowBounds saved = WindowBounds.decode(preferences.getString(key, null));
+            if (!NotificationWindowTracker.shouldPersist(position, saved)) return;
             String encoded = position.bounds().encode();
             if (!encoded.equals(preferences.getString(key, null))) {
                 preferences.edit().putString(key, encoded).apply();

@@ -161,4 +161,111 @@ public class NotificationWindowTrackerTest {
         assertFalse(tracker.begin(APP, null, 1000L));
         assertFalse(tracker.hasPending(1000L));
     }
+
+    @Test
+    public void userDragsPersistButRotationRepositionDoesNotOverwriteSavedOrientation() {
+        NotificationWindowTracker tracker = new NotificationWindowTracker();
+        WindowBounds portraitDefault = new WindowBounds(216, 348, 1224, 1961);
+        WindowBounds portraitMoved = new WindowBounds(216, 868, 1224, 2481);
+        WindowBounds landscapeSystem = new WindowBounds(1259, 144, 2699, 2304);
+        WindowBounds landscapeMoved = new WindowBounds(731, 144, 2171, 2304);
+        WindowBounds portraitSystem = new WindowBounds(169, 144, 1609, 2448);
+        WindowBounds portraitMovedAgain = new WindowBounds(260, 900, 1280, 2520);
+
+        java.util.Map<NotificationWindowTracker.Orientation, WindowBounds> saved = new java.util.HashMap<>();
+        java.util.function.BiFunction<NotificationWindowTracker.Position, WindowBounds, Boolean> persist =
+                (position, current) -> {
+                    if (position == null || !NotificationWindowTracker.shouldPersist(position, current)) {
+                        return false;
+                    }
+                    saved.put(position.orientation(), position.bounds());
+                    return true;
+                };
+
+        assertTrue(tracker.begin(APP, Set.of(), 1000L));
+        NotificationWindowTracker.Position first = tracker.onActive(
+                window(5, 0, "app.a", 0), portraitDefault,
+                NotificationWindowTracker.Orientation.PORTRAIT, 1100L);
+        assertFalse(first.systemRepositioned());
+        assertTrue(persist.apply(first, saved.get(first.orientation())));
+        assertEquals(portraitDefault, saved.get(NotificationWindowTracker.Orientation.PORTRAIT));
+
+        NotificationWindowTracker.Position portraitDrag = tracker.onActive(
+                window(5, 0, "app.a", 0), portraitMoved,
+                NotificationWindowTracker.Orientation.PORTRAIT, 1800L);
+        assertFalse(portraitDrag.systemRepositioned());
+        assertTrue(persist.apply(portraitDrag, saved.get(portraitDrag.orientation())));
+        assertEquals(portraitMoved, saved.get(NotificationWindowTracker.Orientation.PORTRAIT));
+
+        NotificationWindowTracker.Position rotatedToLandscape = tracker.onActive(
+                window(5, 0, "app.a", 0), landscapeSystem,
+                NotificationWindowTracker.Orientation.LANDSCAPE, 2500L);
+        assertTrue(rotatedToLandscape.systemRepositioned());
+        assertTrue("missing landscape entry records the first default",
+                persist.apply(rotatedToLandscape, saved.get(rotatedToLandscape.orientation())));
+        assertEquals(landscapeSystem, saved.get(NotificationWindowTracker.Orientation.LANDSCAPE));
+
+        NotificationWindowTracker.Position repeatedPoll = tracker.onActive(
+                window(5, 0, "app.a", 0), landscapeSystem,
+                NotificationWindowTracker.Orientation.LANDSCAPE, 3200L);
+        assertTrue(repeatedPoll.systemRepositioned());
+        assertFalse(persist.apply(repeatedPoll, saved.get(repeatedPoll.orientation())));
+
+        NotificationWindowTracker.Position landscapeDrag = tracker.onActive(
+                window(5, 0, "app.a", 0), landscapeMoved,
+                NotificationWindowTracker.Orientation.LANDSCAPE, 3900L);
+        assertFalse(landscapeDrag.systemRepositioned());
+        assertTrue(persist.apply(landscapeDrag, saved.get(landscapeDrag.orientation())));
+        assertEquals(landscapeMoved, saved.get(NotificationWindowTracker.Orientation.LANDSCAPE));
+
+        NotificationWindowTracker.Position rotatedBack = tracker.onActive(
+                window(5, 0, "app.a", 0), portraitSystem,
+                NotificationWindowTracker.Orientation.PORTRAIT, 4600L);
+        assertTrue(rotatedBack.systemRepositioned());
+        assertFalse("system re-layout on rotation back keeps the saved portrait position",
+                persist.apply(rotatedBack, saved.get(rotatedBack.orientation())));
+        assertEquals(portraitMoved, saved.get(NotificationWindowTracker.Orientation.PORTRAIT));
+
+        NotificationWindowTracker.Position repeatedPortraitPoll = tracker.onActive(
+                window(5, 0, "app.a", 0), portraitSystem,
+                NotificationWindowTracker.Orientation.PORTRAIT, 5300L);
+        assertTrue(repeatedPortraitPoll.systemRepositioned());
+        assertFalse("later polls of the same rotation bounds still do not overwrite",
+                persist.apply(repeatedPortraitPoll, saved.get(repeatedPortraitPoll.orientation())));
+        assertEquals(portraitMoved, saved.get(NotificationWindowTracker.Orientation.PORTRAIT));
+
+        NotificationWindowTracker.Position portraitDragAfterRotation = tracker.onActive(
+                window(5, 0, "app.a", 0), portraitMovedAgain,
+                NotificationWindowTracker.Orientation.PORTRAIT, 6000L);
+        assertFalse(portraitDragAfterRotation.systemRepositioned());
+        assertTrue("a real drag after rotation persists again",
+                persist.apply(portraitDragAfterRotation, saved.get(portraitDragAfterRotation.orientation())));
+        assertEquals(portraitMovedAgain, saved.get(NotificationWindowTracker.Orientation.PORTRAIT));
+        assertEquals(landscapeMoved, saved.get(NotificationWindowTracker.Orientation.LANDSCAPE));
+    }
+
+    @Test
+    public void rotationBoundsSeedMissingHistoryButNeverOverwriteExistingHistory() {
+        NotificationWindowTracker tracker = new NotificationWindowTracker();
+        WindowBounds systemBounds = new WindowBounds(169, 144, 1609, 2448);
+        assertTrue(tracker.begin(APP, Set.of(), 1000L));
+        NotificationWindowTracker.Position initial = tracker.onActive(
+                window(1, 0, "app.a", 0), BOUNDS,
+                NotificationWindowTracker.Orientation.PORTRAIT, 1050L);
+        assertFalse(initial.systemRepositioned());
+        assertTrue(NotificationWindowTracker.shouldPersist(initial, null));
+        NotificationWindowTracker.Position position = tracker.onActive(
+                window(1, 0, "app.a", 0), systemBounds,
+                NotificationWindowTracker.Orientation.LANDSCAPE, 1100L);
+        assertTrue(position.systemRepositioned());
+        assertTrue(NotificationWindowTracker.shouldPersist(position, null));
+        assertFalse(NotificationWindowTracker.shouldPersist(position, BOUNDS));
+        assertFalse(NotificationWindowTracker.shouldPersist(position, systemBounds));
+
+        NotificationWindowTracker.Position userPosition = new NotificationWindowTracker.Position(
+                APP, 1, NotificationWindowTracker.Orientation.LANDSCAPE, systemBounds, false);
+        assertTrue(NotificationWindowTracker.shouldPersist(userPosition, null));
+        assertTrue(NotificationWindowTracker.shouldPersist(userPosition, BOUNDS));
+        assertFalse(NotificationWindowTracker.shouldPersist(null, BOUNDS));
+    }
 }

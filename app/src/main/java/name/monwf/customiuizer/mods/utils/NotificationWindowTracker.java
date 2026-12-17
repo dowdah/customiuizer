@@ -33,12 +33,35 @@ public final class NotificationWindowTracker {
         }
     }
 
-    public record Position(Identity identity, int stackId, Orientation orientation, WindowBounds bounds) {}
+    /**
+     * A tracked position. {@code systemRepositioned} means the bounds were produced by the
+     * system re-laying out an open window across an orientation change; such bounds may only
+     * seed a missing orientation entry and must never overwrite a position the user saved.
+     */
+    public record Position(Identity identity, int stackId, Orientation orientation, WindowBounds bounds,
+                           boolean systemRepositioned) {
+        public Position(Identity identity, int stackId, Orientation orientation, WindowBounds bounds) {
+            this(identity, stackId, orientation, bounds, false);
+        }
+    }
 
     private record Pending(Identity identity, Set<Integer> existingStackIds, long startedAt) {}
 
+    private static final class Tracked {
+        final Identity identity;
+        Orientation orientation;
+        WindowBounds bounds;
+        boolean systemRepositioned;
+
+        Tracked(Identity identity, Orientation orientation, WindowBounds bounds) {
+            this.identity = identity;
+            this.orientation = orientation;
+            this.bounds = bounds;
+        }
+    }
+
     private final Map<Long, Pending> pending = new HashMap<>();
-    private final Map<Integer, Identity> tracked = new HashMap<>();
+    private final Map<Integer, Tracked> tracked = new HashMap<>();
     private long nextPendingId = 1;
 
     public boolean begin(Identity identity, Collection<Integer> existingStackIds, long now) {
@@ -55,16 +78,30 @@ public final class NotificationWindowTracker {
                 || window.userId() < 0 || window.packageName() == null
                 || window.packageName().isBlank()) return null;
         Identity observed = new Identity(window.userId(), window.packageName());
-        Identity owned = tracked.get(window.stackId());
+        Tracked owned = tracked.get(window.stackId());
         if (owned != null) {
-            if (!owned.equals(observed)) return null;
+            if (!owned.identity.equals(observed)) return null;
             if (!window.normalOnPrimaryDisplay()) {
                 tracked.remove(window.stackId());
                 return null;
             }
-            return position(owned, window.stackId(), bounds, orientation);
+            if (invalid(bounds, orientation)) return null;
+            if (orientation != owned.orientation) {
+                // Rotation makes MIUI re-lay out the still-open freeform window. Treat the
+                // first bounds in the new direction as system-chosen, not a user drag.
+                owned.orientation = orientation;
+                owned.bounds = bounds;
+                owned.systemRepositioned = true;
+            } else if (!bounds.equals(owned.bounds)) {
+                // Same direction with different bounds is a real user move/resize.
+                owned.bounds = bounds;
+                owned.systemRepositioned = false;
+            }
+            return new Position(owned.identity, window.stackId(), orientation, owned.bounds,
+                    owned.systemRepositioned);
         }
         if (!window.normalOnPrimaryDisplay()) return null;
+        if (invalid(bounds, orientation)) return null;
 
         List<Long> candidates = new ArrayList<>();
         for (Map.Entry<Long, Pending> entry : pending.entrySet()) {
@@ -76,8 +113,8 @@ public final class NotificationWindowTracker {
         }
         if (candidates.size() != 1) return null;
         pending.remove(candidates.get(0));
-        tracked.put(window.stackId(), observed);
-        return position(observed, window.stackId(), bounds, orientation);
+        tracked.put(window.stackId(), new Tracked(observed, orientation, bounds));
+        return new Position(observed, window.stackId(), orientation, bounds, false);
     }
 
     public boolean onEnded(Window window, long now) {
@@ -85,8 +122,8 @@ public final class NotificationWindowTracker {
         if (window == null || window.displayId() != PRIMARY_DISPLAY || window.stackId() < 0
                 || window.userId() < 0 || window.packageName() == null
                 || window.packageName().isBlank()) return false;
-        Identity owned = tracked.get(window.stackId());
-        if (owned == null || !owned.equals(new Identity(window.userId(), window.packageName()))) {
+        Tracked owned = tracked.get(window.stackId());
+        if (owned == null || !owned.identity.equals(new Identity(window.userId(), window.packageName()))) {
             return false;
         }
         tracked.remove(window.stackId());
@@ -129,14 +166,21 @@ public final class NotificationWindowTracker {
         tracked.clear();
     }
 
+    /**
+     * Whether an observed position may be written to the persistent per-orientation slot.
+     * Rotation-repositioned bounds seed only a slot that has no saved bounds yet.
+     */
+    public static boolean shouldPersist(Position position, WindowBounds saved) {
+        if (position == null || invalid(position.bounds(), position.orientation())) return false;
+        return !position.systemRepositioned() || saved == null;
+    }
+
     private void expire(long now) {
         pending.values().removeIf(attempt ->
                 now - attempt.startedAt() > DEFAULT_LAUNCH_TIMEOUT_MS);
     }
 
-    private static Position position(Identity identity, int stackId, WindowBounds bounds,
-                                     Orientation orientation) {
-        if (bounds == null || bounds.isEmpty() || orientation == null) return null;
-        return new Position(identity, stackId, orientation, bounds);
+    private static boolean invalid(WindowBounds bounds, Orientation orientation) {
+        return bounds == null || bounds.isEmpty() || orientation == null;
     }
 }
