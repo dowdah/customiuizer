@@ -42,4 +42,15 @@ public class PopupRuleTest {
         assertFalse(PopupRule.systemExpand(3, true, true, false));
         assertFalse(PopupRule.systemExpand(3, true, false, true));
     }
+
+    @Test
+    public void heldSystemExpansionIsReleasedBeforeHeadsUpExpandClick() {
+        assertTrue(PopupRule.releaseHeldSystemExpansion(3, true, true, false));
+        assertTrue(PopupRule.releaseHeldSystemExpansion(2, false, true, false));
+        assertFalse(PopupRule.releaseHeldSystemExpansion(3, true, true, true));
+        assertFalse(PopupRule.releaseHeldSystemExpansion(3, true, false, false));
+        assertFalse(PopupRule.releaseHeldSystemExpansion(3, false, true, false));
+        assertFalse(PopupRule.releaseHeldSystemExpansion(2, true, true, false));
+        assertFalse(PopupRule.releaseHeldSystemExpansion(1, true, true, false));
+    }
 }

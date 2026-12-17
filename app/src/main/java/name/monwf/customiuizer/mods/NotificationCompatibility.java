@@ -98,6 +98,19 @@ public final class NotificationCompatibility {
                                 || !shouldExpand("system_expandheadups", current.getPackageName())) return;
                         Object listener = XposedHelpers.getObjectField(row, "mExpandClickListener");
                         if (listener instanceof View.OnClickListener click) {
+                            int headsUpMode = MainModule.mPrefs.getStringAsInt("system_expandheadups", 1);
+                            boolean headsUpListed = MainModule.mPrefs.getStringSet("system_expandheadups_apps")
+                                    .contains(current.getPackageName());
+                            boolean systemExpanded = XposedHelpers.getBooleanField(row, "mIsSystemExpanded")
+                                    || XposedHelpers.getBooleanField(row, "mIsSystemChildExpanded");
+                            boolean userExpanded = XposedHelpers.getBooleanField(row, "mUserExpanded");
+                            if (PopupRule.releaseHeldSystemExpansion(headsUpMode, headsUpListed,
+                                    systemExpanded, userExpanded)) {
+                                // B1-F1 holds system expansion; release it so the native expand
+                                // click below sees a collapsed row and sets user expansion.
+                                XposedHelpers.setBooleanField(row, "mIsSystemExpanded", false);
+                                XposedHelpers.setBooleanField(row, "mIsSystemChildExpanded", false);
+                            }
                             XposedHelpers.setAdditionalInstanceField(row, "nuwaHeadsUpExpandedKey", key);
                             if (!Boolean.TRUE.equals(ModuleHelper.callMethodSilently(row, "isExpanded", false))) {
                                 click.onClick(row);

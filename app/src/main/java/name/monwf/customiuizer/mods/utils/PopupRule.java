@@ -21,6 +21,16 @@ public final class PopupRule {
         return !onKeyguard && !hasUserChangedExpansion && expand(mode, listed);
     }
 
+    /**
+     * Whether a selected heads-up row must release a held system-expanded state before the
+     * native expand click runs. Otherwise that click sees the row as already expanded and
+     * toggles it back to collapsed instead of user-expanding the heads-up view.
+     */
+    public static boolean releaseHeldSystemExpansion(int mode, boolean listed,
+                                                     boolean systemExpanded, boolean userExpanded) {
+        return expand(mode, listed) && systemExpanded && !userExpanded;
+    }
+
     public static String swipe(boolean enabled, boolean blocked, boolean listed) {
         if (!enabled) return NATIVE;
         if (blocked) return DENY;
