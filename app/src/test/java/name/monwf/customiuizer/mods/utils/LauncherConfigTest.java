@@ -13,4 +13,14 @@ public class LauncherConfigTest {
         assertFalse(LauncherConfig.accept(true, "other", 0));
         assertFalse(LauncherConfig.accept(true, "privacy_change", -1));
     }
+
+    @Test
+    public void privacyGestureBlockedOnlyWhenEnabledAndNotOverridden() {
+        assertTrue(LauncherConfig.blockPrivacyGesture(false, false, true));
+        assertFalse(LauncherConfig.blockPrivacyGesture(false, false, false));
+        assertTrue(LauncherConfig.blockPrivacyGesture(false, true, false));
+        assertTrue(LauncherConfig.blockPrivacyGesture(false, true, true));
+        assertFalse(LauncherConfig.blockPrivacyGesture(true, false, true));
+        assertFalse(LauncherConfig.blockPrivacyGesture(true, true, true));
+    }
 }

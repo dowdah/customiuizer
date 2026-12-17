@@ -68,6 +68,9 @@ public class Launcher {
     private static GestureDetector mDetectorHorizontal;
     private static final String KEY_CONFIG_RECEIVER = "nuwaLauncherConfigReceiver";
     private static final String KEY_PRIVACY_RECEIVER = "nuwaLauncherPrivacyReceiver";
+    // HyperOS Launcher is final and declares only onCreate; lifecycle and the privacy
+    // entry point are declared on its BaseLauncher superclass.
+    private static final String BASE_LAUNCHER_CLASS = "com.miui.home.launcher.BaseLauncher";
 
     private static void registerLauncherReceiver(Activity act, String key, BroadcastReceiver receiver, IntentFilter filter, int flags) {
         try {
@@ -1131,26 +1134,28 @@ public class Launcher {
                     registerLauncherReceiver(act, KEY_PRIVACY_RECEIVER, receiver, intentFilter, 0);
                 }
             });
-            ModuleHelper.findAndHookMethod("com.miui.home.launcher.Launcher", lpparam.getClassLoader(), "onDestroy", new MethodHook() {
+            ModuleHelper.findAndHookMethod(BASE_LAUNCHER_CLASS, lpparam.getClassLoader(), "onDestroy", new MethodHook() {
                 @Override
                 protected void after(final MethodHookParam param) throws Throwable {
                     unregisterLauncherReceiver((Activity)param.getThisObject(), KEY_PRIVACY_RECEIVER);
                 }
             });
         }
-        ModuleHelper.findAndHookMethod("com.miui.home.launcher.Launcher", lpparam.getClassLoader(), "startSecurityHide", new MethodHook() {
+        ModuleHelper.findAndHookMethod(BASE_LAUNCHER_CLASS, lpparam.getClassLoader(), "startSecurityHide", new MethodHook() {
             @Override
             protected void before(final MethodHookParam param) throws Throwable {
-                if (XposedHelpers.getAdditionalInstanceField(param.getThisObject(), "fromSecretCode") != null) {
-                    XposedHelpers.removeAdditionalInstanceField(param.getThisObject(), "fromSecretCode");
-                    return;
+                final Object launcher = param.getThisObject();
+                final boolean fromSecretCode =
+                        XposedHelpers.getAdditionalInstanceField(launcher, "fromSecretCode") != null;
+                if (fromSecretCode) {
+                    XposedHelpers.removeAdditionalInstanceField(launcher, "fromSecretCode");
                 }
-                if (GlobalActions.handleAction((Activity)param.getThisObject(), "launcher_spread")) {
+                final boolean customActionHandled = !fromSecretCode
+                        && GlobalActions.handleAction((Activity) launcher, "launcher_spread");
+                final boolean disableGesture = MainModule.mPrefs.getBoolean("launcher_privacyapps_gest");
+                if (LauncherConfig.blockPrivacyGesture(fromSecretCode, customActionHandled, disableGesture)) {
                     param.returnAndSkip(null);
-                    return;
                 }
-                boolean opt = MainModule.mPrefs.getBoolean("launcher_privacyapps_gest");
-                if (opt) param.returnAndSkip(null);
             }
         });
     }
@@ -1708,7 +1713,7 @@ public class Launcher {
                 registerLauncherReceiver(act, KEY_CONFIG_RECEIVER, receiver, intentFilter, Context.RECEIVER_EXPORTED);
             }
         });
-        ModuleHelper.findAndHookMethod("com.miui.home.launcher.Launcher", lpparam.getClassLoader(), "onDestroy", new MethodHook() {
+        ModuleHelper.findAndHookMethod(BASE_LAUNCHER_CLASS, lpparam.getClassLoader(), "onDestroy", new MethodHook() {
             @Override
             protected void after(final MethodHookParam param) throws Throwable {
                 unregisterLauncherReceiver((Activity)param.getThisObject(), KEY_CONFIG_RECEIVER);

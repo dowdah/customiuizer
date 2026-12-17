@@ -8,4 +8,13 @@ public final class LauncherConfig {
         if (!trusted || user < 0) return false;
         return "privacy".equals(kind) || "privacy_change".equals(kind);
     }
+
+    /**
+     * Whether the launcher privacy-apps entry must be consumed without opening the hidden
+     * apps folder. The secret dial code and a configured replacement action always win.
+     */
+    public static boolean blockPrivacyGesture(boolean fromSecretCode, boolean customActionHandled,
+                                              boolean disableGesture) {
+        return !fromSecretCode && (customActionHandled || disableGesture);
+    }
 }
