@@ -1610,8 +1610,7 @@ public class System {
 
             boolean handled;
             if (clicked == infoBtn) {
-                ModuleHelper.openAppInfo(context, pkgName, user);
-                handled = true;
+                handled = NotificationCompatibility.openInfoTarget(context, menu, clicked, pkgName, user);
             } else if (clicked == forceCloseBtn) {
                 handled = forceStopNotificationApp(context, pkgName, user);
             } else {

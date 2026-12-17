@@ -22,4 +22,14 @@ public class ChannelTargetTest {
         assertFalse(ChannelTarget.direct(false, "app.a", ""));
         assertFalse(ChannelTarget.direct(false, "app.a", "  "));
     }
+
+    @Test
+    public void menuInfoOpensChannelOnlyWhenSwitchOnAndTargetAllowed() {
+        assertTrue(ChannelTarget.infoOpensChannel(true, false, "qa.butian.b1.b", "normal"));
+        assertFalse(ChannelTarget.infoOpensChannel(false, false, "qa.butian.b1.b", "normal"));
+        assertFalse(ChannelTarget.infoOpensChannel(true, true, "qa.butian.b1.b", "normal"));
+        assertFalse(ChannelTarget.infoOpensChannel(true, false, "qa.butian.b1.b", "miscellaneous"));
+        assertFalse(ChannelTarget.infoOpensChannel(true, false, "qa.butian.b1.b", null));
+        assertFalse(ChannelTarget.infoOpensChannel(true, false, "", "normal"));
+    }
 }

@@ -11,6 +11,15 @@ public final class ChannelTarget {
                 && !channel.isBlank() && !DEFAULT_CHANNEL.equals(channel);
     }
 
+    /**
+     * Whether the notification menu info item should open the current channel: the channel
+     * settings switch must be on and the lock/package/channel rules for a direct target met.
+     */
+    public static boolean infoOpensChannel(boolean channelSettingsEnabled, boolean locked,
+                                           String pkg, String channel) {
+        return channelSettingsEnabled && direct(locked, pkg, channel);
+    }
+
     public static boolean validPackage(String pkg) {
         return pkg != null && !pkg.isBlank();
     }

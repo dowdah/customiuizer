@@ -31,4 +31,15 @@ public class PopupRuleTest {
         assertEquals("NATIVE", PopupRule.swipe(false, false, true));
         assertEquals("DENY", PopupRule.swipe(true, true, false));
     }
+
+    @Test
+    public void selectedRowStaysSystemExpandedAfterRendererCollapse() {
+        assertTrue(PopupRule.systemExpand(3, true, false, false));
+        assertTrue(PopupRule.systemExpand(2, false, false, false));
+        assertFalse(PopupRule.systemExpand(3, false, false, false));
+        assertFalse(PopupRule.systemExpand(2, true, false, false));
+        assertFalse(PopupRule.systemExpand(1, true, false, false));
+        assertFalse(PopupRule.systemExpand(3, true, true, false));
+        assertFalse(PopupRule.systemExpand(3, true, false, true));
+    }
 }

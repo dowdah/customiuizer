@@ -59,10 +59,21 @@ public final class NotificationCompatibility {
                 protected void after(MethodHookParam param) {
                     Object row = param.getThisObject();
                     StatusBarNotification notification = notificationFromRow(row);
-                    if (notification == null || isOnKeyguard(row)
-                            || !shouldExpand("system_expandnotifs", notification.getPackageName())) return;
-                    boolean hasUserChoice = XposedHelpers.getBooleanField(row, "mHasUserChangedExpansion");
-                    if (!hasUserChoice) XposedHelpers.callMethod(row, "setSystemExpanded", true);
+                    if (notification == null || !shouldSystemExpand(row, notification)) return;
+                    XposedHelpers.callMethod(row, "setSystemExpanded", true);
+                }
+            });
+            // RowAppearanceCoordinator.onAfterRenderEntry runs after row binding and calls
+            // setSystemExpanded(false) again, undoing the update above. Hold the expanded
+            // state for selected rows unless the keyguard or the user's own choice wins.
+            ModuleHelper.findAndHookMethodSilently(ROW, loader, "setSystemExpanded", boolean.class, new MethodHook() {
+                @Override
+                protected void before(MethodHookParam param) {
+                    if (Boolean.TRUE.equals(param.getArgs()[0])) return;
+                    Object row = param.getThisObject();
+                    StatusBarNotification notification = notificationFromRow(row);
+                    if (notification == null || !shouldSystemExpand(row, notification)) return;
+                    param.getArgs()[0] = true;
                 }
             });
         }
@@ -102,6 +113,14 @@ public final class NotificationCompatibility {
         int mode = MainModule.mPrefs.getStringAsInt(key, 1);
         boolean selected = MainModule.mPrefs.getStringSet(key + "_apps").contains(packageName);
         return PopupRule.expand(mode, selected);
+    }
+
+    private static boolean shouldSystemExpand(Object row, StatusBarNotification notification) {
+        int mode = MainModule.mPrefs.getStringAsInt("system_expandnotifs", 1);
+        boolean listed = MainModule.mPrefs.getStringSet("system_expandnotifs_apps")
+                .contains(notification.getPackageName());
+        boolean hasUserChoice = XposedHelpers.getBooleanField(row, "mHasUserChangedExpansion");
+        return PopupRule.systemExpand(mode, listed, isOnKeyguard(row), hasUserChoice);
     }
 
     private static void installClick(ClassLoader loader, NotificationWindowPlacement placement) {
@@ -259,6 +278,27 @@ public final class NotificationCompatibility {
         } catch (Throwable e) {
             XposedHelpers.log("Nuwa notification channel binding: " + e.getClass().getSimpleName());
         }
+    }
+
+    /**
+     * Target of the info item injected by the extended row menu. It must follow the same
+     * channel-settings rules as the native info item when system_notifchannelsettings is on,
+     * and keep opening app info when that switch is off or the channel cannot be targeted.
+     */
+    static boolean openInfoTarget(Context context, Object menu, View trigger, String packageName, int user) {
+        boolean channelSettingsEnabled = MainModule.mPrefs.getBoolean("system_notifchannelsettings");
+        if (channelSettingsEnabled) {
+            Object row = rowFromMenu(menu);
+            NotificationChannel channel = channelFromRow(row);
+            String channelId = channel == null ? null : channel.getId();
+            boolean locked = isOnKeyguard(row) || isLocked(context);
+            if (ChannelTarget.infoOpensChannel(channelSettingsEnabled, locked, packageName, channelId)
+                    && openCurrentChannel(menu, trigger)) {
+                return true;
+            }
+        }
+        ModuleHelper.openAppInfo(context, packageName, user);
+        return true;
     }
 
     private record ListenerState(boolean readable, View.OnClickListener listener) {}

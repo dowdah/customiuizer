@@ -12,6 +12,15 @@ public final class PopupRule {
         return (mode == 2 && !listed) || (mode == 3 && listed);
     }
 
+    /**
+     * Whether a row should be held system-expanded: the expansion list selects it, it is not
+     * on the keyguard and the user has not overridden the expansion state.
+     */
+    public static boolean systemExpand(int mode, boolean listed, boolean onKeyguard,
+                                       boolean hasUserChangedExpansion) {
+        return !onKeyguard && !hasUserChangedExpansion && expand(mode, listed);
+    }
+
     public static String swipe(boolean enabled, boolean blocked, boolean listed) {
         if (!enabled) return NATIVE;
         if (blocked) return DENY;
