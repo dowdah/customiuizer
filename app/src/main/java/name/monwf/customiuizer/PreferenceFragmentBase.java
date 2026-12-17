@@ -5,27 +5,36 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.view.Menu;
 import android.view.MenuInflater;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewStub;
+import android.widget.TextView;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.fragment.app.Fragment;
+import androidx.preference.Preference;
 import androidx.preference.PreferenceFragmentCompat;
+import androidx.preference.PreferenceGroupAdapter;
 import androidx.preference.PreferenceManager;
+import androidx.preference.PreferenceScreen;
+import androidx.preference.PreferenceViewHolder;
+import androidx.recyclerview.widget.RecyclerView;
 
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 import name.monwf.customiuizer.mods.GlobalActions;
 import name.monwf.customiuizer.subs.WebPage;
@@ -33,6 +42,8 @@ import name.monwf.customiuizer.utils.AppHelper;
 import name.monwf.customiuizer.utils.Helpers;
 import name.monwf.customiuizer.utils.PreferenceBackup;
 import name.monwf.customiuizer.utils.PreferenceSync;
+import name.monwf.customiuizer.utils.ScopeAudit;
+import name.monwf.customiuizer.utils.ScopeHint;
 
 public class PreferenceFragmentBase extends PreferenceFragmentCompat {
 
@@ -40,6 +51,13 @@ public class PreferenceFragmentBase extends PreferenceFragmentCompat {
     protected boolean toolbarMenu = false;
     protected int animDur = 350;
     protected String activeMenus = "";
+    private PreferenceSync.ScopeState scopeState;
+    private boolean scopeStale = true;
+    private long scopeGeneration = -1;
+    private SharedPreferences scopePreferences;
+    private static final int SCOPE_HINT_TAG_KEY = View.generateViewId();
+    private final SharedPreferences.OnSharedPreferenceChangeListener scopePreferenceListener =
+            (preferences, key) -> onScopeInputsChanged();
 
     public static final int PICK_BACKFILE = 11;
     public static final int SAVE_BACKFILE = 12;
@@ -63,6 +81,135 @@ public class PreferenceFragmentBase extends PreferenceFragmentCompat {
     protected ActionBar getActionBar() {
         AppCompatActivity act = (AppCompatActivity) getActivity();
         return act.getSupportActionBar();
+    }
+
+    private static final class ScopeSummaryBinding {
+        final TextView view;
+        final CharSequence baseText;
+        final int visibility;
+        final int maxLines;
+
+        ScopeSummaryBinding(TextView view, CharSequence baseText, int visibility, int maxLines) {
+            this.view = view;
+            this.baseText = baseText;
+            this.visibility = visibility;
+            this.maxLines = maxLines;
+        }
+    }
+
+    private final class ScopeHintAdapter extends PreferenceGroupAdapter {
+        ScopeHintAdapter(PreferenceScreen preferenceScreen) {
+            super(preferenceScreen);
+        }
+
+        @Override
+        public void onBindViewHolder(PreferenceViewHolder holder, int position) {
+            clearScopeSummary(holder.itemView);
+            super.onBindViewHolder(holder, position);
+            decorateScopeHint(holder.itemView, getItem(position));
+        }
+
+        @Override
+        public void onViewRecycled(PreferenceViewHolder holder) {
+            clearScopeSummary(holder.itemView);
+            super.onViewRecycled(holder);
+        }
+    }
+
+    @Override
+    protected RecyclerView.Adapter<?> onCreateAdapter(PreferenceScreen preferenceScreen) {
+        return new ScopeHintAdapter(preferenceScreen);
+    }
+
+    private static void clearScopeSummary(View itemView) {
+        Object tag = itemView.getTag(SCOPE_HINT_TAG_KEY);
+        if (!(tag instanceof ScopeSummaryBinding binding)) return;
+        binding.view.setText(binding.baseText);
+        binding.view.setMaxLines(binding.maxLines);
+        binding.view.setVisibility(binding.visibility);
+        itemView.setTag(SCOPE_HINT_TAG_KEY, null);
+    }
+
+    private void decorateScopeHint(View itemView, Preference preference) {
+        if (preference == null) return;
+        String key = preference.getKey();
+        if (key == null || key.isEmpty() || ScopeHint.HOME_STATUS_KEY.equals(key)) return;
+        PreferenceSync.ScopeState state = scopeState;
+        Map<String, Object> effective = state == null ? Map.of() : state.effectivePreferences();
+        String ime = state == null ? null : state.ime();
+        Set<String> packages = ScopeAudit.packagesFor(key, effective, ime);
+        if (packages.isEmpty()) return;
+        String hint = ScopeHint.targetHint(packages, this::scopePackageLabel,
+                getString(R.string.scope_required_prefix),
+                getString(R.string.scope_list_separator),
+                getString(R.string.scope_target_separator),
+                getString(R.string.scope_restart_app),
+                getString(R.string.scope_restart_system));
+        if (TextUtils.isEmpty(hint)) return;
+        TextView summary = itemView.findViewById(android.R.id.summary);
+        if (summary == null) return;
+        CharSequence base = summary.getVisibility() == View.VISIBLE ? summary.getText() : "";
+        ScopeSummaryBinding binding = new ScopeSummaryBinding(
+                summary, base, summary.getVisibility(), summary.getMaxLines());
+        summary.setText(ScopeHint.appendHint(base, hint));
+        summary.setMaxLines(Integer.MAX_VALUE);
+        summary.setVisibility(View.VISIBLE);
+        itemView.setTag(SCOPE_HINT_TAG_KEY, binding);
+    }
+
+    protected final String scopePackageLabel(String packageName) {
+        if (packageName == null) return "";
+        int labelRes = switch (packageName) {
+            case ScopeAudit.SYSTEM -> R.string.scope_package_system;
+            case ScopeAudit.SYSTEMUI -> R.string.scope_package_systemui;
+            case ScopeAudit.SECURITY_CENTER -> R.string.scope_package_securitycenter;
+            case ScopeAudit.PACKAGE_INSTALLER -> R.string.scope_package_packageinstaller;
+            case ScopeAudit.HOME -> R.string.scope_package_home;
+            case ScopeAudit.MI_WALLPAPER -> R.string.scope_package_miwallpaper;
+            case ScopeAudit.SCREENSHOT -> R.string.scope_package_screenshot;
+            case ScopeAudit.SETTINGS -> R.string.scope_package_settings;
+            case ScopeAudit.IN_CALL_UI -> R.string.scope_package_incallui;
+            case ScopeAudit.POWER_KEEPER -> R.string.scope_package_powerkeeper;
+            default -> 0;
+        };
+        if (labelRes != 0) return getString(labelRes);
+        CharSequence label = Helpers.getAppName(getValidContext(), packageName);
+        return label == null || label.length() == 0 ? packageName : label.toString();
+    }
+
+    private void onScopeInputsChanged() {
+        if (getView() == null) return;
+        scopeStale = true;
+        refreshScopeDependentViews();
+        PreferenceSync sync = preferenceSync();
+        if (sync != null) sync.refreshScope();
+    }
+
+    private void refreshScopeDependentViews() {
+        RecyclerView listView = getListView();
+        if (listView != null) {
+            RecyclerView.Adapter<?> adapter = listView.getAdapter();
+            if (adapter != null) adapter.notifyDataSetChanged();
+        }
+        onScopeStateChanged();
+    }
+
+    protected void onScopeStateChanged() {}
+
+    protected final PreferenceSync.ScopeState currentScopeState() {
+        return scopeState;
+    }
+
+    protected final boolean isScopeStale() {
+        return scopeStale;
+    }
+
+    private PreferenceSync preferenceSync() {
+        Activity activity = getActivity();
+        if (activity != null && activity.getApplication() instanceof MainApplication) {
+            return ((MainApplication) activity.getApplication()).preferenceSync();
+        }
+        return null;
     }
     @Override
     public void onCreateOptionsMenu(Menu menu, MenuInflater inflater) {
@@ -244,6 +391,44 @@ public class PreferenceFragmentBase extends PreferenceFragmentCompat {
             fixStubLayout(renderView, 2);
         }
         initFragment();
+        PreferenceSync sync = preferenceSync();
+        if (sync != null) {
+            sync.scopeState().observe(getViewLifecycleOwner(), state -> {
+                long incoming = state.snapshot().generation();
+                if (!ScopeHint.accept(scopeGeneration, incoming)) return;
+                scopeGeneration = incoming;
+                scopeState = state;
+                scopeStale = false;
+                refreshScopeDependentViews();
+            });
+        }
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        scopePreferences = AppHelper.appPrefs;
+        if (scopePreferences != null) {
+            scopePreferences.registerOnSharedPreferenceChangeListener(scopePreferenceListener);
+        }
+    }
+
+    @Override
+    public void onStop() {
+        if (scopePreferences != null) {
+            scopePreferences.unregisterOnSharedPreferenceChangeListener(scopePreferenceListener);
+            scopePreferences = null;
+        }
+        super.onStop();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        scopeStale = true;
+        refreshScopeDependentViews();
+        PreferenceSync sync = preferenceSync();
+        if (sync != null) sync.refreshScope();
     }
 
     public void openWebPage(String url) {

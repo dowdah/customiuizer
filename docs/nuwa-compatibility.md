@@ -113,3 +113,9 @@ GitHub 已发布版本为 [`v0.1.22-nuwa`](https://github.com/dowdah/customiuize
 | 任务/键 | 版本与 SHA-256 | 作用域和重载 | A/B/恢复 | 证据编号 | 结果 | 下一步 |
 |---|---|---|---|---|---|---|
 | 1.1 · `ScopeAudit` 作用域注册表与只读快照：手机管家四项、安装器一项，以及通知、控制中心、桌面布局手势与最近任务、硬键、亮度、媒体、电池、多窗口的已登记启用条件（含第一轮审查修复） | 基线 `06877b3` 的本地提交；未安装、未上机，无 APK SHA-256 | 仅调用 libxposed service 101.0.0 的只读 `XposedService.getScope()`，不调用 `requestScope`；快照按绑定代次发布，断连、异常、null 返回为未知（空包列表为已知空作用域），不从推荐列表或同步状态推断；`scope.list` 追加手机管家与安装器推荐项；全量偏好按 MainModule 默认值有效化 `miuizer_settingsiconpos`（>0 需设置），`launcher_disable_log` 显式 true 需桌面；输入法经 MainApplication 传入的 Context 用 `Settings.Secure` 读取，Gboard 非当前输入法列入待核对 | 未上机，未改变任何作用域、设置或进程 | 本地 `ScopeAuditTest` 21/21、`PreferenceSyncTest` 12/12；完整 debug 单测与构建见任务 1.1 报告 | 本地实现通过，待实机 | 对照 LSPosed 管理器实际勾选；复现五键样例只比较缺项（临时改勾选由用户决定）；确认服务断连时不显示「缺失全部」 |
+
+## 补天七批 · 任务 1.2 首页与设置页作用域提示（本地实现）
+
+| 任务/键 | 版本与 SHA-256 | 作用域和重载 | A/B/恢复 | 证据编号 | 结果 | 下一步 |
+|---|---|---|---|---|---|---|
+| 1.2 · `ScopeHint` 首页缺失摘要与设置行目标提示：按包分组列缺失功能名；设置行列出所需应用与「重新启动目标应用」/「需重启系统」；`PreferenceSync.ScopeState` 复用同一工作线程读到的有效偏好、IME 与 unresolved | 基线 `0d43c96` 的本地提交；未安装、未上机，无 APK SHA-256 | 只读复用 `ScopeAudit.packagesFor` / `unresolved` 与 `PreferenceSync.refreshScope()`；主线程只观察 `scopeState()`，不调用 `getScope()`；首页 onResume、服务重绑、设置变更刷新并丢弃更旧代次，切回时先显示检查中不沿用旧结果；已关闭项说明仍来自注册表；提示仅改视图摘要不写偏好、不进备份，点击无动作 | 未上机，未改变任何作用域、设置、进程或设备；无 ADB 操作 | 本地 `ScopeHintTest` 10/10、`PreferenceSyncTest` 12/12、`PreferenceBackupTest` 2/2、全量 77/77；debug 与 release(R8) 构建通过，见任务 1.2 报告 | 本地实现通过，待实机 | 实机核对从管理器返回、旋转、切换语言、关闭一项、恢复备份；确认数量去重、应用/系统提示不互相覆盖、点提示不改权限，并对照真实 LSPosed 作用域变化 |

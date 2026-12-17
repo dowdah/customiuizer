@@ -8,7 +8,10 @@ import androidx.annotation.Keep;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -26,6 +29,34 @@ import io.github.libxposed.service.XposedServiceHelper;
 public final class PreferenceSync implements XposedServiceHelper.OnServiceListener {
     public enum Status { DISCONNECTED, PENDING, SYNCED, RETRYING }
 
+    /**
+     * Immutable view of one scope observation. The UI receives the effective preferences and
+     * input-method package computed by the same worker read as the snapshot, so it never has to
+     * query the service or resolve the input method on the main thread.
+     */
+    public record ScopeState(ScopeAudit.Snapshot snapshot,
+                             Map<String, Object> effectivePreferences,
+                             String ime,
+                             Set<String> unresolved) {
+        public ScopeState {
+            Objects.requireNonNull(snapshot, "snapshot");
+            effectivePreferences = effectivePreferences == null
+                    ? Map.of()
+                    : Collections.unmodifiableMap(new LinkedHashMap<>(effectivePreferences));
+            unresolved = unresolved == null || unresolved.isEmpty()
+                    ? Set.of()
+                    : Collections.unmodifiableSet(new LinkedHashSet<>(unresolved));
+        }
+
+        public boolean known() {
+            return snapshot.known();
+        }
+
+        public Map<String, Set<String>> missing() {
+            return snapshot.missing();
+        }
+    }
+
     public static final String LIMITED_BACK_TAP_SCOPE = "pref_key_controls_nuwa_limited_backtap_framework";
     private static final String GROUP = AppHelper.prefsName + "_remote";
     private static final long BATCH_DELAY_MS = 150;
@@ -36,6 +67,7 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
     private final MutableLiveData<Status> status = new MutableLiveData<>(Status.DISCONNECTED);
     private final ScopeAudit.Tracker scopeTracker = new ScopeAudit.Tracker();
     private final MutableLiveData<ScopeAudit.Snapshot> scope = new MutableLiveData<>(scopeTracker.snapshot());
+    private final MutableLiveData<ScopeState> scopeState = new MutableLiveData<>();
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
     private final Set<String> unacknowledged = new HashSet<>();
     @Keep // Android keeps only a weak reference; the release shrinker must retain the owner field.
@@ -68,6 +100,10 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
 
     public LiveData<ScopeAudit.Snapshot> scope() {
         return scope;
+    }
+
+    public LiveData<ScopeState> scopeState() {
+        return scopeState;
     }
 
     public void requestSync() {
@@ -109,6 +145,8 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
     }
 
     private void readScope(long generation) {
+        Map<String, Object> effective = ScopeAudit.effectivePreferences(local.getAll());
+        String ime = currentIme();
         ScopeAudit.Snapshot next;
         try {
             XposedService current = service;
@@ -116,18 +154,23 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
                 next = scopeTracker.unknown(generation);
             } else {
                 Set<String> granted = copyScope(current.getScope());
-                next = scopeTracker.publish(generation, granted,
-                        ScopeAudit.effectivePreferences(local.getAll()), currentIme());
+                next = scopeTracker.publish(generation, granted, effective, ime);
             }
         } catch (RuntimeException | LinkageError e) {
             AppHelper.log("PreferenceSync", "scope: " + e.getClass().getSimpleName() + ": " + e.getMessage());
             next = scopeTracker.unknown(generation);
         }
-        publishScope(next);
+        publishScope(next, effective, ime);
     }
 
     private void publishScope(ScopeAudit.Snapshot snapshot) {
+        publishScope(snapshot, ScopeAudit.effectivePreferences(local.getAll()), currentIme());
+    }
+
+    private void publishScope(ScopeAudit.Snapshot snapshot, Map<String, Object> effective, String ime) {
+        ScopeState state = new ScopeState(snapshot, effective, ime, ScopeAudit.unresolved(effective, ime));
         scope.postValue(snapshot);
+        scopeState.postValue(state);
     }
 
     static Set<String> copyScope(List<String> raw) {

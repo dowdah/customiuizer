@@ -5,6 +5,8 @@ import android.app.Activity;
 import android.content.ComponentName;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.content.res.Resources;
+import android.content.res.XmlResourceParser;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -19,6 +21,15 @@ import android.widget.ImageView;
 import android.widget.ListAdapter;
 import android.widget.ListView;
 import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.xmlpull.v1.XmlPullParser;
 
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.ActionBar;
@@ -41,6 +52,8 @@ import name.monwf.customiuizer.utils.AppHelper;
 import name.monwf.customiuizer.utils.Helpers;
 import name.monwf.customiuizer.utils.ModData;
 import name.monwf.customiuizer.utils.ModSearchAdapter;
+import name.monwf.customiuizer.utils.PreferenceSync;
+import name.monwf.customiuizer.utils.ScopeHint;
 
 public class MainFragment extends PreferenceFragmentBase {
 
@@ -56,6 +69,32 @@ public class MainFragment extends PreferenceFragmentBase {
 	boolean isSearchFocused = false;
 	int inSearchView = 0;
 	String lastFilter;
+	private int titleRetry;
+	private int scopeRenderToken;
+	private Map<String, String> xmlTitleCache;
+	private String xmlTitleLocale;
+	private static final String ANDROID_NS = "http://schemas.android.com/apk/res/android";
+	private static final int[] TITLE_XMLS = {
+			R.xml.prefs_main, R.xml.prefs_controls, R.xml.prefs_controls_cat,
+			R.xml.prefs_eufixer, R.xml.prefs_launcher, R.xml.prefs_launcher_cat,
+			R.xml.prefs_system, R.xml.prefs_system_alarmonlock, R.xml.prefs_system_albumartonlock,
+			R.xml.prefs_system_autobrightness, R.xml.prefs_system_batteryindicator,
+			R.xml.prefs_system_cat, R.xml.prefs_system_charginginfo,
+			R.xml.prefs_system_controlcenter_clock, R.xml.prefs_system_controlcenter_themestyle,
+			R.xml.prefs_system_detailednetspeed, R.xml.prefs_system_hideicons,
+			R.xml.prefs_system_lockscreenshortcuts, R.xml.prefs_system_noscreenlock,
+			R.xml.prefs_system_screenshot, R.xml.prefs_system_secureqs,
+			R.xml.prefs_system_statusbar_batterystyle,
+			R.xml.prefs_system_statusbar_batterytempandcurrent,
+			R.xml.prefs_system_statusbar_clock, R.xml.prefs_system_statusbar_mobilesignal,
+			R.xml.prefs_system_statusbar_righticons,
+			R.xml.prefs_system_statusbar_showdevicetemperature,
+			R.xml.prefs_system_statusbarcontrols, R.xml.prefs_system_visualizer,
+			R.xml.prefs_various, R.xml.prefs_various_calluibright,
+			R.xml.prefs_various_hiddenfeatures
+	};
+
+	private record FeatureTitle(String text, boolean pending) {}
 
 	private final Runnable showUpdateNotification = new Runnable() {
 		@Override
@@ -310,6 +349,156 @@ public class MainFragment extends PreferenceFragmentBase {
 				return true;
 			}
 		});
+	}
+
+	@Override
+	protected void onScopeStateChanged() {
+		scopeRenderToken++;
+		titleRetry = 0;
+		renderHomeScopeStatus();
+	}
+
+	private void renderHomeScopeStatus() {
+		Preference status = findPreference(ScopeHint.HOME_STATUS_KEY);
+		if (status == null) return;
+		status.setSummary(buildHomeScopeSummary());
+	}
+
+	private String buildHomeScopeSummary() {
+		PreferenceSync.ScopeState state = currentScopeState();
+		if (isScopeStale() || state == null) return getString(R.string.scope_checking);
+		if (!state.known()) return getString(R.string.scope_unavailable);
+		Map<String, Set<String>> missing = state.missing();
+		Set<String> unresolved = state.unresolved();
+		if (missing.isEmpty() && unresolved.isEmpty()) {
+			return getString(R.string.scope_checked_ok);
+		}
+		String separator = getString(R.string.scope_list_separator);
+		Map<String, String> titles = featureTitles();
+		boolean titlesPending = false;
+		StringBuilder out = new StringBuilder();
+		if (!missing.isEmpty()) {
+			List<ScopeHint.PackageMissing> groups = ScopeHint.groupMissing(missing);
+			List<String> counts = new ArrayList<>(groups.size());
+			for (ScopeHint.PackageMissing group : groups) {
+				counts.add(getString(R.string.scope_package_count,
+						scopePackageLabel(group.packageName()), group.count()));
+			}
+			if (!counts.isEmpty()) {
+				out.append(getString(R.string.scope_missing_header,
+						ScopeHint.joinDistinct(counts, separator)));
+				for (ScopeHint.PackageMissing group : groups) {
+					List<String> names = new ArrayList<>(group.keys().size());
+					for (String key : group.keys()) {
+						FeatureTitle title = featureTitle(key, titles);
+						if (title.pending()) titlesPending = true;
+						names.add(title.text());
+					}
+					out.append('\n').append(getString(R.string.scope_missing_group,
+							scopePackageLabel(group.packageName()),
+							ScopeHint.joinDistinct(names, separator)));
+				}
+			}
+		}
+		if (!unresolved.isEmpty()) {
+			List<String> names = new ArrayList<>(unresolved.size());
+			for (String key : unresolved) {
+				FeatureTitle title = featureTitle(key, titles);
+				if (title.pending()) titlesPending = true;
+				names.add(title.text());
+			}
+			if (out.length() > 0) out.append('\n');
+			out.append(getString(R.string.scope_pending,
+					ScopeHint.joinDistinct(names, separator)));
+		}
+		if (out.length() == 0) out.append(getString(R.string.scope_checked_ok));
+		if (titlesPending) scheduleTitleRetry();
+		return out.toString();
+	}
+
+	private Map<String, String> featureTitles() {
+		Map<String, String> titles = new HashMap<>();
+		try {
+			for (ModData mod : new ArrayList<>(Helpers.allModsList)) {
+				if (mod != null && mod.key != null && mod.title != null) {
+					titles.put(mod.key, mod.title);
+				}
+			}
+		} catch (RuntimeException ignored) {
+		}
+		return titles;
+	}
+
+	private FeatureTitle featureTitle(String key, Map<String, String> titles) {
+		String title = titles.get(key);
+		if (title != null) return new FeatureTitle(title, false);
+		CharSequence current = titleOf(key);
+		if (current != null) return new FeatureTitle(current.toString(), false);
+		title = xmlTitles().get(key);
+		if (title != null) return new FeatureTitle(title, false);
+		if (key.endsWith("_action")) {
+			String rowKey = key.substring(0, key.length() - "_action".length());
+			title = titles.get(rowKey);
+			if (title != null) return new FeatureTitle(title, false);
+			current = titleOf(rowKey);
+			if (current != null) return new FeatureTitle(current.toString(), false);
+			title = xmlTitles().get(rowKey);
+			if (title != null) return new FeatureTitle(title, false);
+		}
+		String fallback = key.startsWith("pref_key_") ? key.substring("pref_key_".length()) : key;
+		return new FeatureTitle(fallback, true);
+	}
+
+	private Map<String, String> xmlTitles() {
+		Resources res = getResources();
+		String locale = res.getConfiguration().getLocales().toLanguageTags();
+		if (xmlTitleCache != null && locale.equals(xmlTitleLocale)) return xmlTitleCache;
+		Map<String, String> titles = new LinkedHashMap<>();
+		for (int xmlRes : TITLE_XMLS) {
+			try (XmlResourceParser xml = res.getXml(xmlRes)) {
+				int event;
+				while ((event = xml.next()) != XmlPullParser.END_DOCUMENT) {
+					if (event != XmlPullParser.START_TAG) continue;
+					String key = xml.getAttributeValue(ANDROID_NS, "key");
+					String titleAttr = xml.getAttributeValue(ANDROID_NS, "title");
+					if (key == null || titleAttr == null) continue;
+					String title = resolveXmlTitle(res, titleAttr);
+					if (title != null && !title.isEmpty()) titles.putIfAbsent(key, title);
+				}
+			} catch (Exception | LinkageError ignored) {
+			}
+		}
+		xmlTitleCache = titles;
+		xmlTitleLocale = locale;
+		return titles;
+	}
+
+	private static String resolveXmlTitle(Resources res, String raw) {
+		if (raw == null || raw.isEmpty()) return null;
+		if (raw.charAt(0) != '@') return raw;
+		try {
+			int titleResId = Integer.parseInt(raw.substring(1));
+			return titleResId <= 0 ? null : res.getString(titleResId);
+		} catch (RuntimeException ignored) {
+			return null;
+		}
+	}
+
+	private CharSequence titleOf(String key) {
+		Preference pref = findPreference(key);
+		if (pref == null) return null;
+		CharSequence title = pref.getTitle();
+		return title == null || title.length() == 0 ? null : title;
+	}
+
+	private void scheduleTitleRetry() {
+		View view = getView();
+		if (view == null || titleRetry >= 20) return;
+		int token = scopeRenderToken;
+		titleRetry++;
+		view.postDelayed(() -> {
+			if (token == scopeRenderToken && getView() == view) renderHomeScopeStatus();
+		}, 100);
 	}
 
 	void findMod(String filter) {

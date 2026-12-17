@@ -1068,4 +1068,27 @@
     <string name="eufixer_chatgpt_notif_preview_summ">在多账号/切号场景下还原被占位符覆盖的 ChatGPT 通知标题与正文。</string>
     <string name="eufixer_telegram_wal_fix_title">修复 Telegram SQLite WAL 崩溃</string>
     <string name="eufixer_telegram_wal_fix_summ">打开数据库后启用 PRAGMA locking_mode=EXCLUSIVE (WAL_HEAPMEMORY_MODE)，避免 F2FS mmap 触发 SIGBUS。</string>
+    <string name="scope_status_title">作用域检查</string>
+    <string name="scope_checking">正在检查作用域…</string>
+    <string name="scope_unavailable">暂时无法读取作用域</string>
+    <string name="scope_checked_ok">已检查的功能未发现缺失</string>
+    <string name="scope_missing_header">缺少作用域：%1$s</string>
+    <string name="scope_package_count">%1$s（%2$d 项）</string>
+    <string name="scope_missing_group">%1$s：%2$s</string>
+    <string name="scope_pending">待核对：%1$s（当前输入法无法确认所需应用）</string>
+    <string name="scope_list_separator">、</string>
+    <string name="scope_required_prefix">所需作用域：</string>
+    <string name="scope_target_separator">；</string>
+    <string name="scope_restart_app">重新启动目标应用</string>
+    <string name="scope_restart_system">需重启系统</string>
+    <string name="scope_package_system">系统框架</string>
+    <string name="scope_package_systemui">系统界面</string>
+    <string name="scope_package_securitycenter">手机管家</string>
+    <string name="scope_package_packageinstaller">应用包安装器</string>
+    <string name="scope_package_home">桌面</string>
+    <string name="scope_package_miwallpaper">壁纸</string>
+    <string name="scope_package_screenshot">小米截图</string>
+    <string name="scope_package_settings">设置</string>
+    <string name="scope_package_incallui">通话界面</string>
+    <string name="scope_package_powerkeeper">省电管理</string>
 </resources>

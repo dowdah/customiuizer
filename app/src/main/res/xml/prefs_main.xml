@@ -10,6 +10,13 @@
 		app:isPreferenceVisible="false"
 		miuizer:warning="true" />
 
+	<name.monwf.customiuizer.prefs.PreferenceEx
+		android:key="pref_key_scope_status"
+		android:title="@string/scope_status_title"
+		android:summary="@string/scope_checking"
+		android:selectable="false"
+		android:persistent="false" />
+
 	<name.monwf.customiuizer.prefs.PreferenceCategoryEx
 		android:title="@string/mods"
 		android:key="prefs_cat">
