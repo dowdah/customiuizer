@@ -1,5 +1,6 @@
 package name.monwf.customiuizer.utils;
 
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.provider.Settings;
 
@@ -31,6 +32,7 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
     private static final long RETRY_DELAY_MS = 3000;
 
     private final SharedPreferences local;
+    private final Supplier<String> imeSource;
     private final MutableLiveData<Status> status = new MutableLiveData<>(Status.DISCONNECTED);
     private final ScopeAudit.Tracker scopeTracker = new ScopeAudit.Tracker();
     private final MutableLiveData<ScopeAudit.Snapshot> scope = new MutableLiveData<>(scopeTracker.snapshot());
@@ -45,7 +47,17 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
     private ScheduledFuture<?> pending;
 
     public PreferenceSync(SharedPreferences local) {
+        this(local, (Context) null);
+    }
+
+    public PreferenceSync(SharedPreferences local, Context context) {
+        this(local, context == null ? null : () -> Settings.Secure.getString(
+                context.getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD));
+    }
+
+    PreferenceSync(SharedPreferences local, Supplier<String> imeSource) {
         this.local = local;
+        this.imeSource = imeSource;
         local.registerOnSharedPreferenceChangeListener(listener);
         XposedServiceHelper.registerListener(this);
     }
@@ -104,7 +116,8 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
                 next = scopeTracker.unknown(generation);
             } else {
                 Set<String> granted = copyScope(current.getScope());
-                next = scopeTracker.publish(generation, granted, local.getAll(), currentIme());
+                next = scopeTracker.publish(generation, granted,
+                        ScopeAudit.effectivePreferences(local.getAll()), currentIme());
             }
         } catch (RuntimeException | LinkageError e) {
             AppHelper.log("PreferenceSync", "scope: " + e.getClass().getSimpleName() + ": " + e.getMessage());
@@ -121,18 +134,20 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
         return raw == null ? null : new HashSet<>(raw);
     }
 
-    private static String currentIme() {
+    private String currentIme() {
+        return resolveIme(imeSource);
+    }
+
+    static String resolveIme(Supplier<String> flattenedInputMethod) {
+        if (flattenedInputMethod == null) return null;
         try {
-            Class<?> activityThread = Class.forName("android.app.ActivityThread");
-            Object application = activityThread.getMethod("currentApplication").invoke(null);
-            if (!(application instanceof android.content.Context context)) return null;
-            String flattened = Settings.Secure.getString(
-                    context.getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
+            String flattened = flattenedInputMethod.get();
             if (flattened == null) return null;
-            int separator = flattened.indexOf('/');
-            String pkg = separator >= 0 ? flattened.substring(0, separator) : flattened;
+            String value = flattened.trim();
+            int separator = value.indexOf('/');
+            String pkg = (separator >= 0 ? value.substring(0, separator) : value).trim();
             return pkg.isEmpty() ? null : pkg;
-        } catch (Throwable ignored) {
+        } catch (RuntimeException ignored) {
             return null;
         }
     }

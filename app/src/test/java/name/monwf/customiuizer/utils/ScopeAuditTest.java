@@ -73,12 +73,49 @@ public final class ScopeAuditTest {
                 Map.entry("pref_key_controls_mediaplayer_apps", Set.of("com.example.player")),
                 Map.entry("pref_key_controls_volumecursor_reverse", true),
                 Map.entry("pref_key_controls_volumecursor_apps", Set.of("com.example.app")),
-                Map.entry("pref_key_system_cc_tile_enabled_color_custom", 0xff00ff00),
-                Map.entry("pref_key_miuizer_settingsiconpos", "1"),
-                Map.entry("pref_key_launcher_disable_log", true));
+                Map.entry("pref_key_system_cc_tile_enabled_color_custom", 0xff00ff00));
         assertTrue(ScopeAudit.targets(defaults, "com.sohu.inputmethod.sogou").isEmpty());
         assertTrue(ScopeAudit.check(defaults, Set.of(), "com.sohu.inputmethod.sogou").isEmpty());
         assertTrue(ScopeAudit.unresolved(defaults, null).isEmpty());
+    }
+
+    @Test
+    public void launcherDisableLogNeedsHomeOnlyWhenExplicitlyTrue() {
+        assertTargets("pref_key_launcher_disable_log", true, HOME);
+        assertTrue(ScopeAudit.targets(Map.of("pref_key_launcher_disable_log", false), null).isEmpty());
+        assertTrue(ScopeAudit.targets(Map.of(), null).isEmpty());
+        assertEquals(Set.of(HOME), ScopeAudit.packagesFor("pref_key_launcher_disable_log"));
+    }
+
+    @Test
+    public void settingsIconPositionUsesMainModuleGateForEveryEnabledValue() {
+        assertTrue(ScopeAudit.targets(Map.of("pref_key_miuizer_settingsiconpos", "0"), null).isEmpty());
+        assertTrue(ScopeAudit.targets(Map.of("pref_key_miuizer_settingsiconpos", 0), null).isEmpty());
+        for (Object value : List.of("1", "2", "3", 1, 2, 3)) {
+            assertTargets("pref_key_miuizer_settingsiconpos", value, "com.android.settings");
+        }
+        assertFalse(ScopeAudit.targets(Map.of("pref_key_various_appdetails", true), null)
+                .containsKey("com.android.settings"));
+    }
+
+    @Test
+    public void storedPreferencesApplyDefaultSettingsIconPositionWithoutMutatingSource() {
+        Map<String, Object> stored = new HashMap<>();
+        stored.put("pref_key_various_installappinfo", true);
+        Map<String, Object> effective = ScopeAudit.effectivePreferences(stored);
+        assertFalse(stored.containsKey("pref_key_miuizer_settingsiconpos"));
+        assertEquals("1", effective.get("pref_key_miuizer_settingsiconpos"));
+        var missing = ScopeAudit.check(effective, Set.of(), null);
+        assertEquals(Set.of("pref_key_miuizer_settingsiconpos"), missing.get("com.android.settings"));
+        assertEquals(Set.of("pref_key_various_installappinfo"), missing.get("com.miui.packageinstaller"));
+
+        var disabled = ScopeAudit.effectivePreferences(Map.of("pref_key_miuizer_settingsiconpos", "0"));
+        assertEquals("0", disabled.get("pref_key_miuizer_settingsiconpos"));
+        assertFalse(ScopeAudit.check(disabled, Set.of(), null).containsKey("com.android.settings"));
+
+        var custom = ScopeAudit.effectivePreferences(Map.of("pref_key_miuizer_settingsiconpos", "2"));
+        assertEquals("2", custom.get("pref_key_miuizer_settingsiconpos"));
+        assertTrue(ScopeAudit.check(custom, Set.of("com.android.settings"), null).isEmpty());
     }
 
     @Test
@@ -247,12 +284,25 @@ public final class ScopeAuditTest {
 
     @Test
     public void gboardPaddingOnlyAppliesToGboard() {
-        var p = Map.of("pref_key_various_gboardpadding_port", 12);
+        Set<String> gboardKeys = Set.of(
+                "pref_key_various_gboardpadding_port", "pref_key_various_gboardpadding_land");
+        var p = Map.of(
+                "pref_key_various_gboardpadding_port", 12,
+                "pref_key_various_gboardpadding_land", 8);
         String gboard = "com.google.android.inputmethod.latin";
-        assertEquals(Map.of(gboard, Set.of("pref_key_various_gboardpadding_port")),
-                ScopeAudit.targets(p, gboard));
-        assertTrue(ScopeAudit.targets(p, "com.sohu.inputmethod.sogou").isEmpty());
-        assertEquals(Set.of("pref_key_various_gboardpadding_port"), ScopeAudit.unresolved(p, null));
+        assertEquals(Map.of(gboard, gboardKeys), ScopeAudit.targets(p, gboard));
+        assertTrue(ScopeAudit.unresolved(p, gboard).isEmpty());
+
+        String otherIme = "com.sohu.inputmethod.sogou";
+        assertTrue(ScopeAudit.targets(p, otherIme).isEmpty());
+        assertEquals(gboardKeys, ScopeAudit.unresolved(p, otherIme));
+        assertEquals(gboardKeys, ScopeAudit.unresolved(p, null));
+
+        var off = Map.of(
+                "pref_key_various_gboardpadding_port", 0,
+                "pref_key_various_gboardpadding_land", 0);
+        assertTrue(ScopeAudit.unresolved(off, otherIme).isEmpty());
+        assertTrue(ScopeAudit.unresolved(off, null).isEmpty());
     }
 
     @Test

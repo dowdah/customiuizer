@@ -2,6 +2,7 @@ package name.monwf.customiuizer.utils;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -128,6 +129,51 @@ public final class PreferenceSyncTest {
             assertEquals(Boolean.TRUE, remote.saved.get(key));
         }
         assertFalse(remote.saved.containsKey("pref_key_eufixer_ui_smartcards_status"));
+    }
+
+    @Test
+    public void inputMethodPackageAcceptsNullFlatAndSlashFlattenedValues() {
+        assertNull(PreferenceSync.resolveIme(null));
+        assertNull(PreferenceSync.resolveIme(() -> null));
+        assertNull(PreferenceSync.resolveIme(() -> ""));
+        assertNull(PreferenceSync.resolveIme(() -> "   "));
+        assertNull(PreferenceSync.resolveIme(() -> "/com.example.Empty"));
+        assertEquals("com.baidu.input_mi",
+                PreferenceSync.resolveIme(() -> "com.baidu.input_mi"));
+        String flattened = "com.sohu.inputmethod.sogou.xiaomi/com.sohu.inputmethod.sogou.xiaomi.SogouIME";
+        String resolved = PreferenceSync.resolveIme(() -> flattened);
+        assertEquals("com.sohu.inputmethod.sogou.xiaomi", resolved);
+        assertEquals(Set.of("com.android.systemui", "com.sohu.inputmethod.sogou.xiaomi"),
+                ScopeAudit.targets(Map.of("pref_key_controls_volumecursor", true), resolved).keySet());
+        assertEquals("com.google.android.inputmethod.latin",
+                PreferenceSync.resolveIme(() ->
+                        "  com.google.android.inputmethod.latin/com.google.android.inputmethod.latin.LatinIME  "));
+    }
+
+    @Test
+    public void inputMethodReadFailureRemainsUnknown() {
+        String denied = PreferenceSync.resolveIme(() -> {
+            throw new SecurityException("denied");
+        });
+        String unavailable = PreferenceSync.resolveIme(() -> {
+            throw new IllegalStateException("setting unavailable");
+        });
+        assertNull(denied);
+        assertNull(unavailable);
+
+        var gboard = Map.of("pref_key_various_gboardpadding_port", 12);
+        assertEquals(Set.of("pref_key_various_gboardpadding_port"), ScopeAudit.unresolved(gboard, denied));
+        assertEquals(Set.of("pref_key_various_gboardpadding_port"), ScopeAudit.unresolved(gboard, unavailable));
+        var cursor = Map.of("pref_key_controls_volumecursor", true);
+        assertEquals(Set.of("com.android.systemui"), ScopeAudit.targets(cursor, denied).keySet());
+        assertEquals(Set.of("pref_key_controls_volumecursor"), ScopeAudit.unresolved(cursor, denied));
+    }
+
+    @Test
+    public void inputMethodReadDoesNotSwallowErrors() {
+        assertThrows(AssertionError.class, () -> PreferenceSync.resolveIme(() -> {
+            throw new AssertionError("must propagate");
+        }));
     }
 
     private static final class FakeRemote {

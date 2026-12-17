@@ -15,7 +15,7 @@ public class MainApplication extends Application {
 	private PreferenceSync preferenceSync;
 
 	public synchronized PreferenceSync preferenceSync() {
-		if (preferenceSync == null) preferenceSync = new PreferenceSync(AppHelper.appPrefs);
+		if (preferenceSync == null) preferenceSync = new PreferenceSync(AppHelper.appPrefs, this);
 		return preferenceSync;
 	}
 

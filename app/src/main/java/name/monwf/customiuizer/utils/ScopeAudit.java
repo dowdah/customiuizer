@@ -33,6 +33,7 @@ public final class ScopeAudit {
 
     private static final String PREFIX = "pref_key_";
     private static final String MEDIA_PLAYERS = "pref_key_controls_mediaplayer_apps";
+    private static final String SETTINGS_ICON_POSITION = "pref_key_miuizer_settingsiconpos";
 
     private static final Set<String> SUPPORTED_IME_PACKAGES = Set.of(
             "com.baidu.input",
@@ -142,7 +143,8 @@ public final class ScopeAudit {
     }
 
     /**
-     * Enabled keys whose dynamic target cannot be determined from the supplied input method.
+     * Enabled keys whose dynamic target cannot be determined from the supplied input method
+     * (unknown IME for cursor hooks, or anything other than Gboard for Gboard padding).
      * Known fixed targets of those keys are still present in {@link #targets}.
      */
     public static Set<String> unresolved(Map<String, ?> prefs, String ime) {
@@ -150,11 +152,30 @@ public final class ScopeAudit {
         String normalizedIme = normalizeIme(ime);
         Set<String> keys = new LinkedHashSet<>();
         for (Rule rule : RULES) {
-            if (rule.needsInputMethod() && normalizedIme == null && rule.active.test(values)) {
+            if (rule.unresolved(normalizedIme) && rule.active.test(values)) {
                 keys.add(rule.key);
             }
         }
         return freezeSet(keys);
+    }
+
+    /**
+     * Expands a complete stored preference snapshot with the MainModule code default that can
+     * enable a hook without a stored entry ({@code miuizer_settingsiconpos} defaults to "1").
+     * Sparse diagnostic maps passed directly to {@link #targets} and {@link #check} intentionally
+     * keep absent keys inactive, so only callers reading the real preference store use this.
+     */
+    public static Map<String, Object> effectivePreferences(Map<String, ?> stored) {
+        Map<String, Object> values = new LinkedHashMap<>();
+        if (stored != null) {
+            for (Map.Entry<String, ?> entry : stored.entrySet()) {
+                if (entry.getKey() != null && entry.getValue() != null) {
+                    values.put(entry.getKey(), entry.getValue());
+                }
+            }
+        }
+        values.putIfAbsent(SETTINGS_ICON_POSITION, "1");
+        return Collections.unmodifiableMap(values);
     }
 
     /**
@@ -365,8 +386,12 @@ public final class ScopeAudit {
             this.dependencies = freezeSet(new LinkedHashSet<>(dependencies));
         }
 
-        boolean needsInputMethod() {
-            return dynamic == Dynamic.SUPPORTED_IME || dynamic == Dynamic.GBOARD_IME;
+        boolean unresolved(String ime) {
+            return switch (dynamic) {
+                case SUPPORTED_IME -> ime == null;
+                case GBOARD_IME -> !isGboard(ime);
+                default -> false;
+            };
         }
 
         Set<String> resolvedPackages(Map<String, ?> prefs, String ime) {
@@ -639,7 +664,8 @@ public final class ScopeAudit {
 
         // Settings, security center, power keeper and installer.
         rules.add(rule("miuizer_settingsiconpos",
-                p -> choice(p, k("miuizer_settingsiconpos"), 1) > 1, SETTINGS));
+                p -> p.get(k("miuizer_settingsiconpos")) != null
+                        && choice(p, k("miuizer_settingsiconpos"), 0) > 0, SETTINGS));
         rules.add(flag("system_wifipassword", SETTINGS));
         rules.add(flag("various_appdetails", SECURITY_CENTER));
         rules.add(flag("various_hide_report_ondetails", SECURITY_CENTER));
@@ -666,6 +692,7 @@ public final class ScopeAudit {
         rules.add(intGreater("launcher_indicatorheight", 9, 9, HOME));
         rules.add(intGreater("launcher_indicator_topmargin", 0, 0, HOME));
         rules.add(flag("launcher_docktitles", HOME));
+        rules.add(flag("launcher_disable_log", HOME));
         rules.add(intGreater("launcher_topmargin", 0, 0, HOME));
         rules.add(intGreater("launcher_dock_bottommargin", 0, 0, HOME));
         rules.add(intGreater("launcher_dock_height", 60, 60, HOME));
