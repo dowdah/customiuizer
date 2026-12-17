@@ -128,6 +128,7 @@ import name.monwf.customiuizer.MainModule;
 import name.monwf.customiuizer.R;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper;
 import name.monwf.customiuizer.mods.utils.AlarmIconTiming;
+import name.monwf.customiuizer.mods.utils.ChannelTarget;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHook;
 import name.monwf.customiuizer.mods.utils.ModuleHelper;
 import name.monwf.customiuizer.mods.utils.ResourceConstants;
@@ -1480,113 +1481,209 @@ public class System {
 
         Class<?> MiuiNotificationMenuItem = findClassIfExists("com.android.systemui.statusbar.notification.row.MiuiNotificationMenuRow$MiuiNotificationMenuItem", lpparam.getClassLoader());
         if (MiuiNotificationMenuItem == null) return;
+        final java.util.WeakHashMap<Object, RowMenuInjection> injections = new java.util.WeakHashMap<>();
         ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.notification.row.MiuiNotificationMenuRow", lpparam.getClassLoader(), "createMenuViews", boolean.class, new MethodHook() {
             @Override
             @SuppressWarnings("unchecked")
             protected void after(final MethodHookParam param) throws Throwable {
-                Context mContext = (Context)XposedHelpers.getObjectField(param.getThisObject(), "mContext");
-                ArrayList<Object> mMenuItems = (ArrayList<Object>)XposedHelpers.getObjectField(param.getThisObject(), "mMenuItems");
-
-                Object infoBtn = null;
-                Object forceCloseBtn = null;
-                Object openFwBtn = null;
-                Constructor MenuItem = MiuiNotificationMenuItem.getConstructors()[0];
+                Object menu = param.getThisObject();
+                RowMenuInjection previous = injections.remove(menu);
                 try {
-                    infoBtn = MenuItem.newInstance(mContext, appInfoDescId, null, appInfoIconResId);
-                    forceCloseBtn = MenuItem.newInstance(mContext, forceCloseDescId, null, forceCloseIconResId);
-                    openFwBtn = MenuItem.newInstance(mContext, openInFwDescId, null, openInFwIconResId);
-                } catch (Throwable t1) {
-                    XposedHelpers.log(t1);
-                }
-                if (infoBtn == null || forceCloseBtn == null || openFwBtn == null) return;
-                if (!(XposedHelpers.getObjectField(param.getThisObject(), "mSbn") instanceof StatusBarNotification notification)) return;
-                Object row = XposedHelpers.getObjectField(param.getThisObject(), "mParent");
-                if (row == null) return;
-                LinearLayout mMenuContainer = (LinearLayout)XposedHelpers.getObjectField(param.getThisObject(), "mMenuContainer");
-                mMenuItems.add(infoBtn);
-                mMenuItems.add(forceCloseBtn);
-                mMenuItems.add(openFwBtn);
-                int menuMargin = (int) XposedHelpers.getObjectField(param.getThisObject(), "mMenuMargin");
-                String pkgName = (String)XposedHelpers.callMethod(notification, "getPackageName");
-                View mInfoBtn = (View) XposedHelpers.callMethod(infoBtn, "getMenuView");
-                View mForceCloseBtn = null;
-                if (!"android".equals(pkgName)) {
-                    mForceCloseBtn = (View) XposedHelpers.callMethod(forceCloseBtn, "getMenuView");
-                }
-                View mOpenFwBtn = (View) XposedHelpers.callMethod(openFwBtn, "getMenuView");
-                View finalMForceCloseBtn = mForceCloseBtn;
-                View.OnClickListener itemClick = new View.OnClickListener() {
-                    @Override
-                    public void onClick(View view) {
-                        if (view == null) return;
-                        int uid = notification.getUid();
-                        int user = 0;
-                        try {
-                            user = (int)XposedHelpers.callStaticMethod(UserHandle.class, "getUserId", uid);
-                        } catch (Throwable t) {
-                            XposedHelpers.log(t);
+                    Context mContext = (Context) XposedHelpers.getObjectField(menu, "mContext");
+                    ArrayList<Object> mMenuItems = (ArrayList<Object>) XposedHelpers.getObjectField(menu, "mMenuItems");
+                    LinearLayout mMenuContainer = (LinearLayout) XposedHelpers.getObjectField(menu, "mMenuContainer");
+                    if (mContext == null || mMenuItems == null || mMenuContainer == null) {
+                        if (previous != null && mMenuItems != null && mMenuContainer != null) {
+                            previous.removeFrom(mMenuItems, mMenuContainer);
                         }
+                        return;
+                    }
+                    if (previous != null) previous.removeFrom(mMenuItems, mMenuContainer);
 
-                        if (view == mInfoBtn) {
-                            ModuleHelper.openAppInfo(mContext, pkgName, user);
-                        } else if (view == finalMForceCloseBtn) {
-                            ActivityManager am = (ActivityManager)mContext.getSystemService(Context.ACTIVITY_SERVICE);
-                            if (user != 0)
-                                XposedHelpers.callMethod(am, "forceStopPackageAsUser", pkgName, user);
-                            else
-                                XposedHelpers.callMethod(am, "forceStopPackage", pkgName);
-                            try {
-                                CharSequence appName = mContext.getPackageManager().getApplicationLabel(mContext.getPackageManager().getApplicationInfo(pkgName, 0));
-                                Toast.makeText(mContext, ModuleHelper.getModuleRes(mContext).getString(R.string.force_closed, appName), Toast.LENGTH_SHORT).show();
-                            } catch (Throwable ignore) {}
-                        }
-                        else if (view == mOpenFwBtn) {
-                            if (NotificationCompatibility.isOnKeyguard(row)) return;
-                            PendingIntent notifyIntent = notification.getNotification().contentIntent;
-                            if (notifyIntent == null || !notifyIntent.isActivity()) return;
-                            String miniWindowPkg = notifyIntent.getCreatorPackage();
-                            if (miniWindowPkg == null) return;
-                            try {
-                                Bundle options = ModuleHelper.getFreeformOptions(mContext, miniWindowPkg, notifyIntent, true);
-                                if (options == null) return;
-                                notifyIntent.send(mContext, 0, ModuleHelper.getFreeformIntent(miniWindowPkg), null, null, null, options);
-                            } catch (PendingIntent.CanceledException e) {
-                                return;
+                    Object row = XposedHelpers.getObjectField(menu, "mParent");
+                    if (row == null) return;
+                    StatusBarNotification notification = NotificationCompatibility.notificationFromRow(row);
+                    if (notification == null) return;
+                    String pkgName = notification.getPackageName();
+                    if (!ChannelTarget.validPackage(pkgName)) return;
+
+                    Object infoBtn = null;
+                    Object forceCloseBtn = null;
+                    Object openFwBtn = null;
+                    Constructor<?> MenuItem = MiuiNotificationMenuItem.getConstructors()[0];
+                    try {
+                        infoBtn = MenuItem.newInstance(mContext, appInfoDescId, null, appInfoIconResId);
+                        forceCloseBtn = MenuItem.newInstance(mContext, forceCloseDescId, null, forceCloseIconResId);
+                        openFwBtn = MenuItem.newInstance(mContext, openInFwDescId, null, openInFwIconResId);
+                    } catch (Throwable t1) {
+                        XposedHelpers.log(t1);
+                    }
+                    if (infoBtn == null || forceCloseBtn == null || openFwBtn == null) return;
+                    View mInfoBtn = (View) XposedHelpers.callMethod(infoBtn, "getMenuView");
+                    View mForceCloseBtn = null;
+                    if (!"android".equals(pkgName)) {
+                        mForceCloseBtn = (View) XposedHelpers.callMethod(forceCloseBtn, "getMenuView");
+                    }
+                    View mOpenFwBtn = (View) XposedHelpers.callMethod(openFwBtn, "getMenuView");
+                    if (mInfoBtn == null || mOpenFwBtn == null) return;
+                    final View finalMForceCloseBtn = mForceCloseBtn;
+                    View.OnClickListener itemClick = view -> handleNotificationRowMenuClick(menu, view,
+                            mInfoBtn, finalMForceCloseBtn, mOpenFwBtn, lpparam.getClassLoader());
+                    mInfoBtn.setOnClickListener(itemClick);
+                    mOpenFwBtn.setOnClickListener(itemClick);
+                    if (finalMForceCloseBtn != null) finalMForceCloseBtn.setOnClickListener(itemClick);
+                    int menuMargin = XposedHelpers.getIntField(menu, "mMenuMargin");
+                    mMenuItems.add(infoBtn);
+                    mMenuItems.add(forceCloseBtn);
+                    mMenuItems.add(openFwBtn);
+                    RowMenuInjection injection = new RowMenuInjection(infoBtn, forceCloseBtn, openFwBtn,
+                            mInfoBtn, finalMForceCloseBtn, mOpenFwBtn);
+                    injections.put(menu, injection);
+                    LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(-2, -2);
+                    layoutParams.leftMargin = menuMargin * 2;
+                    layoutParams.rightMargin = menuMargin * 2;
+                    mMenuContainer.addView(mInfoBtn);
+                    if (finalMForceCloseBtn != null) mMenuContainer.addView(finalMForceCloseBtn);
+                    mMenuContainer.addView(mOpenFwBtn);
+                    int titleId = mContext.getResources().getIdentifier("modal_menu_title", "id", "com.android.systemui");
+                    int panelWidth = mContext.getResources().getDisplayMetrics().widthPixels;
+                    int menuWidth = (panelWidth / mMenuItems.size()) - (menuMargin * 2);
+                    mMenuItems.forEach(new Consumer() {
+                        @Override
+                        public void accept(Object obj) {
+                            View menuView = (View) XposedHelpers.callMethod(obj, "getMenuView");
+                            if (menuView == null) return;
+                            menuView.setLayoutParams(layoutParams);
+                            if (menuView.findViewById(titleId) instanceof TextView title) {
+                                title.setMaxWidth(menuWidth);
                             }
                         }
-                        String ModalControllerForDep = "com.android.systemui.statusbar.notification.modal.ModalController";
-                        Object ModalController = ModuleHelper.getDepInstance(lpparam.getClassLoader(), ModalControllerForDep);
-                        XposedHelpers.callMethod(ModalController, "animExitModal", "OTHER");
-                        Object mCommandQueue = ModuleHelper.getDepInstance(lpparam.getClassLoader(), "com.android.systemui.statusbar.CommandQueue");
-                        XposedHelpers.callMethod(mCommandQueue, "animateCollapsePanels", 0, false);
-                    }
-                };
-                mInfoBtn.setOnClickListener(itemClick);
-                mOpenFwBtn.setOnClickListener(itemClick);
-                LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(-2, -2);
-                layoutParams.leftMargin = menuMargin * 2;
-                layoutParams.rightMargin = menuMargin * 2;
-                mMenuContainer.addView(mInfoBtn);
-                if (finalMForceCloseBtn != null) {
-                    finalMForceCloseBtn.setOnClickListener(itemClick);
-                    mMenuContainer.addView(finalMForceCloseBtn);
+                    });
+                } catch (Throwable e) {
+                    XposedHelpers.log("Nuwa notification row menu: " + e.getClass().getSimpleName());
                 }
-                mMenuContainer.addView(mOpenFwBtn);
-                int titleId = mContext.getResources().getIdentifier("modal_menu_title", "id", "com.android.systemui");
-                int panelWidth = mContext.getResources().getDisplayMetrics().widthPixels;
-                int menuWidth = (panelWidth / mMenuItems.size()) - (menuMargin * 2);
-                mMenuItems.forEach(new Consumer() {
-                    @Override
-                    public void accept(Object obj) {
-                        View menuView = (View) XposedHelpers.callMethod(obj, "getMenuView");
-                        menuView.setLayoutParams(layoutParams);
-                        if (menuView.findViewById(titleId) instanceof TextView title) {
-                            title.setMaxWidth(menuWidth);
-                        }
-                    }
-                });
             }
         });
+    }
+
+    private static final class RowMenuInjection {
+        private final Object infoItem;
+        private final Object forceCloseItem;
+        private final Object openFwItem;
+        private final View infoView;
+        private final View forceCloseView;
+        private final View openFwView;
+
+        private RowMenuInjection(Object infoItem, Object forceCloseItem, Object openFwItem,
+                                 View infoView, View forceCloseView, View openFwView) {
+            this.infoItem = infoItem;
+            this.forceCloseItem = forceCloseItem;
+            this.openFwItem = openFwItem;
+            this.infoView = infoView;
+            this.forceCloseView = forceCloseView;
+            this.openFwView = openFwView;
+        }
+
+        private void removeFrom(ArrayList<Object> items, LinearLayout container) {
+            if (infoItem != null) items.remove(infoItem);
+            if (forceCloseItem != null) items.remove(forceCloseItem);
+            if (openFwItem != null) items.remove(openFwItem);
+            if (infoView != null) container.removeView(infoView);
+            if (forceCloseView != null) container.removeView(forceCloseView);
+            if (openFwView != null) container.removeView(openFwView);
+        }
+    }
+
+    private static void handleNotificationRowMenuClick(Object menu, View clicked, View infoBtn,
+                                                       View forceCloseBtn, View openFwBtn,
+                                                       ClassLoader loader) {
+        if (clicked == null || (clicked != infoBtn && clicked != forceCloseBtn && clicked != openFwBtn)) return;
+        try {
+            Object row = NotificationCompatibility.rowFromMenu(menu);
+            StatusBarNotification notification = NotificationCompatibility.notificationFromRow(row);
+            Context context = clicked.getContext();
+            if (notification == null || context == null) return;
+            if (NotificationCompatibility.isOnKeyguard(row) || NotificationCompatibility.isLocked(context)) return;
+            String pkgName = notification.getPackageName();
+            int user = NotificationCompatibility.userId(notification);
+            if (!ChannelTarget.validPackage(pkgName) || user < 0) return;
+
+            boolean handled;
+            if (clicked == infoBtn) {
+                ModuleHelper.openAppInfo(context, pkgName, user);
+                handled = true;
+            } else if (clicked == forceCloseBtn) {
+                handled = forceStopNotificationApp(context, pkgName, user);
+            } else {
+                handled = openNotificationInFreeform(context, row, notification);
+            }
+            if (handled) dismissNotificationModal(loader);
+        } catch (Throwable e) {
+            XposedHelpers.log("Nuwa notification row action: " + e.getClass().getSimpleName());
+        }
+    }
+
+    private static boolean forceStopNotificationApp(Context context, String pkgName, int user) {
+        if ("android".equals(pkgName)) return false;
+        ActivityManager am = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+        if (am == null) return false;
+        try {
+            if (user != 0) XposedHelpers.callMethod(am, "forceStopPackageAsUser", pkgName, user);
+            else XposedHelpers.callMethod(am, "forceStopPackage", pkgName);
+        } catch (Throwable e) {
+            XposedHelpers.log("Nuwa notification force stop unavailable: " + e.getClass().getSimpleName());
+            return false;
+        }
+        try {
+            CharSequence appName = context.getPackageManager().getApplicationLabel(
+                    context.getPackageManager().getApplicationInfo(pkgName, 0));
+            Toast.makeText(context, ModuleHelper.getModuleRes(context).getString(R.string.force_closed, appName),
+                    Toast.LENGTH_SHORT).show();
+        } catch (Throwable ignore) {}
+        return true;
+    }
+
+    private static boolean openNotificationInFreeform(Context context, Object row,
+                                                      StatusBarNotification notification) {
+        if (NotificationCompatibility.isOnKeyguard(row)) return false;
+        PendingIntent notifyIntent = notification.getNotification().contentIntent;
+        if (notifyIntent == null || !notifyIntent.isActivity()) return false;
+        String miniWindowPkg = notifyIntent.getCreatorPackage();
+        if (!ChannelTarget.validPackage(miniWindowPkg)) return false;
+        Bundle options;
+        try {
+            options = ModuleHelper.getFreeformOptions(context, miniWindowPkg, notifyIntent, true);
+        } catch (Throwable e) {
+            XposedHelpers.log("Nuwa notification freeform options: " + e.getClass().getSimpleName());
+            return false;
+        }
+        if (options == null) return false;
+        try {
+            notifyIntent.send(context, 0, ModuleHelper.getFreeformIntent(miniWindowPkg), null, null, null, options);
+            return true;
+        } catch (Throwable e) {
+            XposedHelpers.log("Nuwa notification freeform launch: " + e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    private static void dismissNotificationModal(ClassLoader loader) {
+        try {
+            Object modal = ModuleHelper.getDepInstance(loader,
+                    "com.android.systemui.statusbar.notification.modal.ModalController");
+            if (modal != null) ModuleHelper.callMethodSilently(modal, "animExitModal", "OTHER");
+        } catch (Throwable e) {
+            XposedHelpers.log("Nuwa notification modal exit unavailable: " + e.getClass().getSimpleName());
+        }
+        try {
+            Object commandQueue = ModuleHelper.getDepInstance(loader,
+                    "com.android.systemui.statusbar.CommandQueue");
+            if (commandQueue != null) {
+                ModuleHelper.callMethodSilently(commandQueue, "animateCollapsePanels", 0, false);
+            }
+        } catch (Throwable e) {
+            XposedHelpers.log("Nuwa notification panel collapse unavailable: " + e.getClass().getSimpleName());
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -3410,29 +3507,7 @@ public class System {
                     @Override
                     protected void after(MethodHookParam param) {
                         if (!MainModule.mPrefs.getBoolean("system_notifchannelsettings")) return;
-                        Object menu = param.getThisObject();
-                        Object row = XposedHelpers.getObjectField(menu, "mParent");
-                        if (row == null) return;
-                        NotificationChannel channel = NotificationCompatibility.channelFromRow(row);
-                        StatusBarNotification notification = NotificationCompatibility.notificationFromRow(row);
-                        if (channel == null || notification == null || "miscellaneous".equals(channel.getId())) return;
-                        Object infoItem = XposedHelpers.getObjectField(menu, "mInfoItem");
-                        if (infoItem == null || !(XposedHelpers.getObjectField(infoItem, "mIcon") instanceof View icon)) return;
-                        icon.setOnClickListener(view -> {
-                            if (NotificationCompatibility.isOnKeyguard(row)) return;
-                            Context context = view.getContext();
-                            Intent settings = new Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, notification.getPackageName())
-                                    .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, channel.getId())
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                            try {
-                                XposedHelpers.callMethod(context, "startActivityAsUser", settings, notification.getUser());
-                                Object statusBar = context.getSystemService(Context.STATUS_BAR_SERVICE);
-                                if (statusBar != null) ModuleHelper.callMethodSilently(statusBar, "collapsePanels");
-                            } catch (RuntimeException e) {
-                                XposedHelpers.log("Nuwa notification channel Settings unavailable", e);
-                            }
-                        });
+                        NotificationCompatibility.bindChannelSettings(param.getThisObject());
                     }
                 });
     }

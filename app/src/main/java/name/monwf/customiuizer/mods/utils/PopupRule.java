@@ -1,0 +1,20 @@
+package name.monwf.customiuizer.mods.utils;
+
+/** Pure compatibility rules for expansion and heads-up swipe/open-in-floating-window. */
+public final class PopupRule {
+    public static final String NATIVE = "NATIVE";
+    public static final String DENY = "DENY";
+    public static final String ALLOW = "ALLOW";
+
+    private PopupRule() {}
+
+    public static boolean expand(int mode, boolean listed) {
+        return (mode == 2 && !listed) || (mode == 3 && listed);
+    }
+
+    public static String swipe(boolean enabled, boolean blocked, boolean listed) {
+        if (!enabled) return NATIVE;
+        if (blocked) return DENY;
+        return listed ? ALLOW : NATIVE;
+    }
+}

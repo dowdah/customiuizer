@@ -6,6 +6,8 @@ import android.app.NotificationChannel;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.os.UserHandle;
+import android.provider.Settings;
 import android.service.notification.NotificationListenerService.Ranking;
 import android.service.notification.StatusBarNotification;
 import android.util.MiuiMultiWindowUtils;
@@ -21,7 +23,9 @@ import name.monwf.customiuizer.MainModule;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHook;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHookParam;
 import name.monwf.customiuizer.mods.utils.ModuleHelper;
+import name.monwf.customiuizer.mods.utils.ChannelTarget;
 import name.monwf.customiuizer.mods.utils.NotificationLaunchScope;
+import name.monwf.customiuizer.mods.utils.PopupRule;
 import name.monwf.customiuizer.mods.utils.XposedHelpers;
 
 public final class NotificationCompatibility {
@@ -49,51 +53,55 @@ public final class NotificationCompatibility {
     }
 
     private static void installExpansion(ClassLoader loader) {
-        ModuleHelper.findAndHookMethodSilently(ROW, loader, "onNotificationUpdated", new MethodHook() {
-            @Override
-            protected void after(MethodHookParam param) {
-                Object row = param.getThisObject();
-                StatusBarNotification notification = notificationFromRow(row);
-                if (notification == null || isOnKeyguard(row)
-                        || !matchesExpansion("system_expandnotifs", notification.getPackageName())) return;
-                boolean hasUserChoice = XposedHelpers.getBooleanField(row, "mHasUserChangedExpansion");
-                if (!hasUserChoice) XposedHelpers.callMethod(row, "setSystemExpanded", true);
-            }
-        });
-        ModuleHelper.findAndHookMethodSilently(ROW, loader, "setHeadsUp", boolean.class, new MethodHook() {
-            @Override
-            protected void after(MethodHookParam param) {
-                View row = (View) param.getThisObject();
-                if (!Boolean.TRUE.equals(param.getArgs()[0])) {
-                    XposedHelpers.removeAdditionalInstanceField(row, "nuwaHeadsUpExpandedKey");
-                    return;
+        if (MainModule.mPrefs.getStringAsInt("system_expandnotifs", 1) > 1) {
+            ModuleHelper.findAndHookMethodSilently(ROW, loader, "onNotificationUpdated", new MethodHook() {
+                @Override
+                protected void after(MethodHookParam param) {
+                    Object row = param.getThisObject();
+                    StatusBarNotification notification = notificationFromRow(row);
+                    if (notification == null || isOnKeyguard(row)
+                            || !shouldExpand("system_expandnotifs", notification.getPackageName())) return;
+                    boolean hasUserChoice = XposedHelpers.getBooleanField(row, "mHasUserChangedExpansion");
+                    if (!hasUserChoice) XposedHelpers.callMethod(row, "setSystemExpanded", true);
                 }
-                StatusBarNotification notification = notificationFromRow(row);
-                if (notification == null || isOnKeyguard(row)
-                        || !matchesExpansion("system_expandheadups", notification.getPackageName())) return;
-                String key = notification.getKey();
-                row.postDelayed(() -> {
-                    StatusBarNotification current = notificationFromRow(row);
-                    if (current == null || !key.equals(current.getKey()) || isOnKeyguard(row)
-                            || key.equals(XposedHelpers.getAdditionalInstanceField(row, "nuwaHeadsUpExpandedKey"))
-                            || !Boolean.TRUE.equals(ModuleHelper.callMethodSilently(row, "isHeadsUpState"))
-                            || !matchesExpansion("system_expandheadups", current.getPackageName())) return;
-                    Object listener = XposedHelpers.getObjectField(row, "mExpandClickListener");
-                    if (listener instanceof View.OnClickListener click) {
-                        XposedHelpers.setAdditionalInstanceField(row, "nuwaHeadsUpExpandedKey", key);
-                        if (!Boolean.TRUE.equals(ModuleHelper.callMethodSilently(row, "isExpanded", false))) {
-                            click.onClick(row);
-                        }
+            });
+        }
+        if (MainModule.mPrefs.getStringAsInt("system_expandheadups", 1) > 1) {
+            ModuleHelper.findAndHookMethodSilently(ROW, loader, "setHeadsUp", boolean.class, new MethodHook() {
+                @Override
+                protected void after(MethodHookParam param) {
+                    View row = (View) param.getThisObject();
+                    if (!Boolean.TRUE.equals(param.getArgs()[0])) {
+                        XposedHelpers.removeAdditionalInstanceField(row, "nuwaHeadsUpExpandedKey");
+                        return;
                     }
-                }, 60);
-            }
-        });
+                    StatusBarNotification notification = notificationFromRow(row);
+                    if (notification == null || isOnKeyguard(row)
+                            || !shouldExpand("system_expandheadups", notification.getPackageName())) return;
+                    String key = notification.getKey();
+                    row.postDelayed(() -> {
+                        StatusBarNotification current = notificationFromRow(row);
+                        if (current == null || !key.equals(current.getKey()) || isOnKeyguard(row)
+                                || key.equals(XposedHelpers.getAdditionalInstanceField(row, "nuwaHeadsUpExpandedKey"))
+                                || !Boolean.TRUE.equals(ModuleHelper.callMethodSilently(row, "isHeadsUpState"))
+                                || !shouldExpand("system_expandheadups", current.getPackageName())) return;
+                        Object listener = XposedHelpers.getObjectField(row, "mExpandClickListener");
+                        if (listener instanceof View.OnClickListener click) {
+                            XposedHelpers.setAdditionalInstanceField(row, "nuwaHeadsUpExpandedKey", key);
+                            if (!Boolean.TRUE.equals(ModuleHelper.callMethodSilently(row, "isExpanded", false))) {
+                                click.onClick(row);
+                            }
+                        }
+                    }, 60);
+                }
+            });
+        }
     }
 
-    private static boolean matchesExpansion(String key, String packageName) {
+    private static boolean shouldExpand(String key, String packageName) {
         int mode = MainModule.mPrefs.getStringAsInt(key, 1);
         boolean selected = MainModule.mPrefs.getStringSet(key + "_apps").contains(packageName);
-        return (mode == 2 && !selected) || (mode == 3 && selected);
+        return PopupRule.expand(mode, selected);
     }
 
     private static void installClick(ClassLoader loader, NotificationWindowPlacement placement) {
@@ -137,9 +145,10 @@ public final class NotificationCompatibility {
                                     ? existing : MiuiMultiWindowUtils.getActivityOptions(context, launch.packageName(), true, false);
                             if (options != null) {
                                 param.setResult(placement == null ? options
-                                        : placement.restore(context, launch.packageName(), launch.intent(), options));
+                                        : placement.restore(context, launch.packageName(), launch.intent(),
+                                                options, launch.userId()));
                             }
-                        } catch (RuntimeException | LinkageError e) {
+                        } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError e) {
                             XposedHelpers.log("Nuwa notification window options: " + e.getClass().getSimpleName());
                         }
                     }
@@ -164,12 +173,12 @@ public final class NotificationCompatibility {
                     || !MainModule.mPrefs.getBoolean("system_notify_openinfw")
                     || !matchesClickList(packageName)) return chain.proceed();
 
-            return scope.duringLaunch(packageName, new Launch(packageName, pending), chain::proceed);
+            return scope.duringLaunch(packageName, new Launch(packageName, pending, userId(notification)), chain::proceed);
         });
         XposedHelpers.log("Nuwa notification click: native starter connected");
     }
 
-    private record Launch(String packageName, PendingIntent intent) {}
+    private record Launch(String packageName, PendingIntent intent, int userId) {}
 
     private static boolean matchesClickList(String packageName) {
         boolean whitelist = MainModule.mPrefs.getBoolean("system_notify_openinfw_in_whitelist");
@@ -182,10 +191,13 @@ public final class NotificationCompatibility {
         if (canSlide == null) return;
         ThreadLocal<String> selectedPackage = new ThreadLocal<>();
         XposedHelpers.moduleInst.hook(canSlide).intercept(chain -> {
-            if (!MainModule.mPrefs.getBoolean("system_betterpopups_allowfloat")
-                    || !(chain.getArgs().get(0) instanceof String pkg)) return chain.proceed();
-            if (MainModule.mPrefs.getStringSet("system_betterpopups_allowfloat_apps_black").contains(pkg)) return false;
-            if (!MainModule.mPrefs.getStringSet("system_betterpopups_allowfloat_apps").contains(pkg)) return chain.proceed();
+            if (!(chain.getArgs().get(0) instanceof String pkg)) return chain.proceed();
+            String decision = PopupRule.swipe(
+                    MainModule.mPrefs.getBoolean("system_betterpopups_allowfloat"),
+                    MainModule.mPrefs.getStringSet("system_betterpopups_allowfloat_apps_black").contains(pkg),
+                    MainModule.mPrefs.getStringSet("system_betterpopups_allowfloat_apps").contains(pkg));
+            if (PopupRule.DENY.equals(decision)) return false;
+            if (!PopupRule.ALLOW.equals(decision)) return chain.proceed();
 
             Object settings = XposedHelpers.getObjectField(chain.getThisObject(), "notificationSettingsManager");
             wrapSlideList(settings, "mAllowNotificationSlide", selectedPackage);
@@ -229,27 +241,173 @@ public final class NotificationCompatibility {
         }
     }
 
+    /** Keeps the native info handler as the fallback for every row that we cannot safely redirect. */
+    static void bindChannelSettings(Object menu) {
+        if (menu == null) return;
+        try {
+            Object infoItem = XposedHelpers.getObjectField(menu, "mInfoItem");
+            if (infoItem == null || infoItem == ModuleHelper.NOT_EXIST_SYMBOL) return;
+            Object iconObject = XposedHelpers.getObjectField(infoItem, "mIcon");
+            if (!(iconObject instanceof View icon)) return;
+            ListenerState state = nativeListener(icon);
+            if (!state.readable()) return;
+            if (state.listener() instanceof ChannelClickListener existing) {
+                existing.menu = menu;
+                return;
+            }
+            icon.setOnClickListener(new ChannelClickListener(menu, state.listener()));
+        } catch (Throwable e) {
+            XposedHelpers.log("Nuwa notification channel binding: " + e.getClass().getSimpleName());
+        }
+    }
+
+    private record ListenerState(boolean readable, View.OnClickListener listener) {}
+
+    private static ListenerState nativeListener(View view) {
+        try {
+            Object info = XposedHelpers.getObjectField(view, "mListenerInfo");
+            if (info == null) return new ListenerState(true, null);
+            Object listener = XposedHelpers.getObjectField(info, "mOnClickListener");
+            if (listener == null) return new ListenerState(true, null);
+            if (listener instanceof View.OnClickListener click) return new ListenerState(true, click);
+            return new ListenerState(false, null);
+        } catch (Throwable e) {
+            return new ListenerState(false, null);
+        }
+    }
+
+    private static final class ChannelClickListener implements View.OnClickListener {
+        Object menu;
+        private final View.OnClickListener fallback;
+
+        ChannelClickListener(Object menu, View.OnClickListener fallback) {
+            this.menu = menu;
+            this.fallback = fallback;
+        }
+
+        @Override
+        public void onClick(View view) {
+            if (view == null) return;
+            boolean opened = false;
+            try {
+                opened = openCurrentChannel(menu, view);
+            } catch (Throwable e) {
+                XposedHelpers.log("Nuwa notification channel click: " + e.getClass().getSimpleName());
+            }
+            if (!opened) fallback(view);
+        }
+
+        private void fallback(View view) {
+            if (fallback == null) return;
+            try {
+                fallback.onClick(view);
+            } catch (Throwable e) {
+                XposedHelpers.log("Nuwa notification channel fallback: " + e.getClass().getSimpleName());
+            }
+        }
+    }
+
+    private static boolean openCurrentChannel(Object menu, View view) {
+        Object row = rowFromMenu(menu);
+        StatusBarNotification current = notificationFromRow(row);
+        NotificationChannel channel = channelFromRow(row);
+        Context context = view.getContext();
+        String channelId = channel == null ? null : channel.getId();
+        boolean locked = isOnKeyguard(row) || isLocked(context);
+        if (current == null || channel == null || context == null
+                || !ChannelTarget.direct(locked, current.getPackageName(), channelId)) return false;
+        UserHandle user = current.getUser();
+        if (user == null || userId(user) < 0) return false;
+        Intent settings = new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, current.getPackageName())
+                .putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            XposedHelpers.callMethod(context, "startActivityAsUser", settings, user);
+        } catch (RuntimeException | LinkageError | XposedHelpers.InvocationTargetError
+                 | XposedHelpers.ClassNotFoundError e) {
+            XposedHelpers.log("Nuwa notification channel settings unavailable: " + e.getClass().getSimpleName());
+            return false;
+        }
+        collapsePanels(context);
+        return true;
+    }
+
+    private static void collapsePanels(Context context) {
+        try {
+            Object statusBar = context.getSystemService(Context.STATUS_BAR_SERVICE);
+            if (statusBar != null) ModuleHelper.callMethodSilently(statusBar, "collapsePanels");
+        } catch (Throwable e) {
+            XposedHelpers.log("Nuwa notification channel collapse: " + e.getClass().getSimpleName());
+        }
+    }
+
     static StatusBarNotification notificationFromRow(Object row) {
         return notification(ModuleHelper.callMethodSilently(row, "getEntry"));
     }
 
     private static StatusBarNotification notification(Object entry) {
         if (entry == null || entry == ModuleHelper.NOT_EXIST_SYMBOL) return null;
-        return XposedHelpers.getObjectField(entry, "mSbn") instanceof StatusBarNotification notification ? notification : null;
+        try {
+            return XposedHelpers.getObjectField(entry, "mSbn") instanceof StatusBarNotification notification
+                    ? notification : null;
+        } catch (Throwable e) {
+            XposedHelpers.log("Nuwa notification target unavailable: " + e.getClass().getSimpleName());
+            return null;
+        }
     }
 
     static NotificationChannel channelFromRow(Object row) {
         Object entry = ModuleHelper.callMethodSilently(row, "getEntry");
         if (entry == null || entry == ModuleHelper.NOT_EXIST_SYMBOL) return null;
-        return XposedHelpers.getObjectField(entry, "mRanking") instanceof Ranking ranking ? ranking.getChannel() : null;
+        try {
+            return XposedHelpers.getObjectField(entry, "mRanking") instanceof Ranking ranking
+                    ? ranking.getChannel() : null;
+        } catch (Throwable e) {
+            XposedHelpers.log("Nuwa notification channel unavailable: " + e.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    static Object rowFromMenu(Object menu) {
+        if (menu == null) return null;
+        try {
+            Object row = XposedHelpers.getObjectField(menu, "mParent");
+            return row == ModuleHelper.NOT_EXIST_SYMBOL ? null : row;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    static int userId(StatusBarNotification notification) {
+        return notification == null ? -1 : userId(notification.getUser());
+    }
+
+    static int userId(UserHandle handle) {
+        if (handle == null) return -1;
+        try {
+            return XposedHelpers.callMethod(handle, "getIdentifier") instanceof Integer id ? id : -1;
+        } catch (Throwable e) {
+            return -1;
+        }
     }
 
     static boolean isOnKeyguard(Object row) {
-        return row != null && XposedHelpers.getBooleanField(row, "mOnKeyguard");
+        if (row == null) return true;
+        try {
+            return XposedHelpers.getBooleanField(row, "mOnKeyguard");
+        } catch (Throwable e) {
+            return true;
+        }
     }
 
-    private static boolean isLocked(Context context) {
-        KeyguardManager keyguard = context.getSystemService(KeyguardManager.class);
-        return keyguard == null || keyguard.isKeyguardLocked();
+    static boolean isLocked(Context context) {
+        if (context == null) return true;
+        try {
+            KeyguardManager keyguard = context.getSystemService(KeyguardManager.class);
+            return keyguard == null || keyguard.isKeyguardLocked();
+        } catch (Throwable e) {
+            return true;
+        }
     }
 }

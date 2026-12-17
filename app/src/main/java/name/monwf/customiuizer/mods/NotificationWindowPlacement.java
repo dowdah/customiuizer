@@ -8,129 +8,243 @@ import android.content.res.Configuration;
 import android.graphics.Rect;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.MiuiMultiWindowUtils;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 import miui.app.IFreeformCallback;
 import miui.app.MiuiFreeFormManager;
 import name.monwf.customiuizer.MainModule;
+import name.monwf.customiuizer.mods.utils.ChannelTarget;
+import name.monwf.customiuizer.mods.utils.NotificationWindowTracker;
 import name.monwf.customiuizer.mods.utils.WindowBounds;
 import name.monwf.customiuizer.mods.utils.XposedHelpers;
 
 final class NotificationWindowPlacement {
     private static final String KEY = "system_fw_remember_notification_window";
     private static final String FILE = "pengeek_notification_window_placement";
-    private final Set<String> tracked = new HashSet<>();
+    private static final long POLL_INTERVAL_MS = 700L;
+
+    private final NotificationWindowTracker tracker = new NotificationWindowTracker();
     private final Handler main = new Handler(Looper.getMainLooper());
     private IFreeformCallback callback;
     private boolean polling;
-    private int readyWindowPolls;
 
-    ActivityOptions restore(Context context, String packageName, PendingIntent pending, ActivityOptions options) {
-        if (!MainModule.mPrefs.getBoolean(KEY) || pending.getCreatorUserHandle() == null
-                || context.getDisplay() == null || context.getDisplay().getDisplayId() != 0) return options;
-        int userId = (int) XposedHelpers.callMethod(pending.getCreatorUserHandle(), "getIdentifier");
-        String app = appKey(userId, pending.getCreatorPackage());
-        if (app == null) return options;
-        startObserving(context);
-        tracked.add(app);
-        ensurePolling(context);
-        boolean landscape = context.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+    ActivityOptions restore(Context context, String packageName, PendingIntent pending,
+                            ActivityOptions options, int notificationUserId) {
+        if (!rememberEnabled() || context == null || pending == null || options == null
+                || context.getDisplay() == null
+                || context.getDisplay().getDisplayId() != NotificationWindowTracker.PRIMARY_DISPLAY) {
+            return options;
+        }
+        int creatorUserId = NotificationCompatibility.userId(pending.getCreatorUserHandle());
+        String creatorPackage = pending.getCreatorPackage();
+        if (creatorUserId < 0 || notificationUserId != creatorUserId
+                || !ChannelTarget.validPackage(creatorPackage)
+                || !creatorPackage.equals(packageName)) {
+            return options;
+        }
+
+        NotificationWindowTracker.Identity identity =
+                new NotificationWindowTracker.Identity(creatorUserId, creatorPackage);
+        beginTracking(context, identity);
+        NotificationWindowTracker.Orientation orientation = displayOrientation(context);
+        if (orientation == null) return options;
+
         SharedPreferences preferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE);
-        WindowBounds saved = WindowBounds.decode(preferences.getString(positionKey(app, landscape), null));
+        WindowBounds saved = WindowBounds.decode(
+                preferences.getString(positionKey(identity, orientation), null));
         if (saved == null) return options;
-        // MIUI clamps the origin using the visual scale of its logical task rectangle.
-        ActivityOptions placed = MiuiMultiWindowUtils.getActivityOptions(context, packageName,
-                true, Math.max(0, saved.left()), Math.max(0, saved.top()));
-        return placed != null ? placed : options;
+        try {
+            // MIUI clamps the origin using the visual scale of its logical task rectangle.
+            ActivityOptions placed = MiuiMultiWindowUtils.getActivityOptions(context, packageName,
+                    true, Math.max(0, saved.left()), Math.max(0, saved.top()));
+            return placed != null ? placed : options;
+        } catch (Throwable e) {
+            XposedHelpers.log("Nuwa notification window restore: " + e.getClass().getSimpleName());
+            return options;
+        }
+    }
+
+    private void beginTracking(Context context, NotificationWindowTracker.Identity identity) {
+        List<MiuiFreeFormManager.MiuiFreeFormStackInfo> baseline = activeWindows();
+        if (baseline == null) return;
+        Set<Integer> existingStackIds = new HashSet<>();
+        for (var info : baseline) {
+            if (info != null) existingStackIds.add(info.stackId);
+        }
+        if (!tracker.begin(identity, existingStackIds, SystemClock.uptimeMillis())) return;
+        startObserving(context);
+        ensurePolling(context);
     }
 
     private void startObserving(Context context) {
         if (callback != null) return;
-        SharedPreferences preferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE);
         IFreeformCallback observer = new IFreeformCallback.Stub() {
             @Override
             public void dispatchFreeFormStackModeChanged(int action, MiuiFreeFormManager.MiuiFreeFormStackInfo info) {
-                if (info == null || info.bounds == null || info.displayId != 0) return;
-                main.post(() -> {
-                    if (!MainModule.mPrefs.getBoolean(KEY) || !tracked.contains(appKey(info.userId, info.packageName))) return;
-                    if (action == MiuiFreeFormManager.ACTION_FREEFORM_END_RESIZE && info.isInFreeFormMode()) {
-                        Configuration configuration = info.configuration;
-                        boolean landscape = configuration != null
-                                ? configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-                                : context.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
-                        remember(preferences, info, landscape);
-                    }
-                });
+                if (info == null) return;
+                NotificationWindowTracker.Window window;
+                WindowBounds bounds;
+                try {
+                    window = windowOf(info);
+                    bounds = boundsOf(info.bounds);
+                } catch (Throwable e) {
+                    return;
+                }
+                int event = action;
+                main.post(() -> onFreeformEvent(context, event, window, bounds));
             }
         };
         try {
             MiuiFreeFormManager.registerFreeformCallback(observer);
             callback = observer;
-        } catch (RuntimeException | LinkageError e) {
+        } catch (Throwable e) {
             XposedHelpers.log("Nuwa freeform placement observer: " + e.getClass().getSimpleName());
         }
     }
 
+    private void onFreeformEvent(Context context, int action, NotificationWindowTracker.Window window,
+                                 WindowBounds bounds) {
+        if (!rememberEnabled()) {
+            tracker.clear();
+            stopObserving();
+            return;
+        }
+        if (window.displayId() != NotificationWindowTracker.PRIMARY_DISPLAY) return;
+        long now = SystemClock.uptimeMillis();
+        if (endsTracking(action, window)) {
+            tracker.onEnded(window, now);
+            return;
+        }
+        NotificationWindowTracker.Position position =
+                tracker.onActive(window, bounds, displayOrientation(context), now);
+        remember(context, position);
+    }
+
+    private static boolean endsTracking(int action, NotificationWindowTracker.Window window) {
+        return action == MiuiFreeFormManager.ACTION_FREEFORM_TO_FULLSCREEN
+                || action == MiuiFreeFormManager.ACTION_FREEFORM_TO_MINIFREEFORM
+                || action == MiuiFreeFormManager.ACTION_FREEFORM_PINED
+                || action == MiuiFreeFormManager.ACTION_FREEFORM_PINED_TO_MINIFREEFORM_PINED
+                || action == MiuiFreeFormManager.ACTION_MINIFREEFORM_TO_FULLSCREEN
+                || action == MiuiFreeFormManager.ACTION_MINIFREEFORM_PINED
+                || !window.freeform() || window.pinned() || window.mini();
+    }
+
     private void ensurePolling(Context context) {
-        readyWindowPolls = 4;
         if (polling) return;
         polling = true;
-        SharedPreferences preferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE);
         main.postDelayed(new Runnable() {
             @Override
             public void run() {
-                boolean active = false;
-                if (MainModule.mPrefs.getBoolean(KEY)) {
-                    try {
-                        for (var info : activeWindows()) {
-                            if (!info.isInFreeFormMode() || info.inPinMode
-                                    || !tracked.contains(appKey(info.userId, info.packageName))) continue;
-                            boolean landscape = context.getResources().getConfiguration().orientation
-                                    == Configuration.ORIENTATION_LANDSCAPE;
-                            remember(preferences, info, landscape);
-                            active = true;
-                        }
-                        if (active || readyWindowPolls-- > 0) {
-                            main.postDelayed(this, 700);
-                            return;
-                        }
-                    } catch (RuntimeException | LinkageError e) {
-                        XposedHelpers.log("Nuwa freeform placement polling: " + e.getClass().getSimpleName());
-                    }
+                if (!rememberEnabled()) {
+                    tracker.clear();
+                    polling = false;
+                    stopObserving();
+                    return;
                 }
-                polling = false;
+                long now = SystemClock.uptimeMillis();
+                List<MiuiFreeFormManager.MiuiFreeFormStackInfo> windows = activeWindows();
+                if (windows != null) {
+                    Set<Integer> activeStackIds = new HashSet<>();
+                    NotificationWindowTracker.Orientation orientation = displayOrientation(context);
+                    for (var info : windows) {
+                        if (info == null) continue;
+                        activeStackIds.add(info.stackId);
+                        NotificationWindowTracker.Window window;
+                        WindowBounds bounds;
+                        try {
+                            window = windowOf(info);
+                            bounds = boundsOf(info.bounds);
+                        } catch (Throwable e) {
+                            continue;
+                        }
+                        NotificationWindowTracker.Position position =
+                                tracker.onActive(window, bounds, orientation, now);
+                        remember(context, position);
+                    }
+                    tracker.retainActive(activeStackIds, now);
+                }
+                now = SystemClock.uptimeMillis();
+                if (tracker.hasPending(now) || tracker.hasTracked()) {
+                    main.postDelayed(this, POLL_INTERVAL_MS);
+                } else {
+                    polling = false;
+                    stopObserving();
+                }
             }
-        }, 700);
+        }, POLL_INTERVAL_MS);
     }
 
-    private static java.util.List<MiuiFreeFormManager.MiuiFreeFormStackInfo> activeWindows() {
-        var windows = MiuiFreeFormManager.getAllFreeFormStackInfosOnDisplay(0);
-        return windows != null ? windows : java.util.List.of();
-    }
-
-    private static void remember(SharedPreferences preferences, MiuiFreeFormManager.MiuiFreeFormStackInfo info,
-                                 boolean landscape) {
-        Rect rect = info.bounds;
-        String app = appKey(info.userId, info.packageName);
-        if (app != null && rect != null && !rect.isEmpty()) {
-            String key = positionKey(app, landscape);
-            String encoded = bounds(rect).encode();
-            if (!encoded.equals(preferences.getString(key, null))) preferences.edit().putString(key, encoded).apply();
+    private static List<MiuiFreeFormManager.MiuiFreeFormStackInfo> activeWindows() {
+        try {
+            return MiuiFreeFormManager.getAllFreeFormStackInfosOnDisplay(
+                    NotificationWindowTracker.PRIMARY_DISPLAY);
+        } catch (Throwable e) {
+            XposedHelpers.log("Nuwa freeform placement query: " + e.getClass().getSimpleName());
+            return null;
         }
     }
 
-    private static String appKey(int userId, String packageName) {
-        return packageName == null || packageName.isEmpty() ? null : userId + ":" + packageName;
+    private void stopObserving() {
+        IFreeformCallback observer = callback;
+        if (observer == null) return;
+        callback = null;
+        try {
+            MiuiFreeFormManager.unregisterFreeformCallback(observer);
+        } catch (Throwable e) {
+            XposedHelpers.log("Nuwa freeform placement unregister: " + e.getClass().getSimpleName());
+        }
     }
 
-    private static String positionKey(String app, boolean landscape) {
-        return app + (landscape ? ":landscape" : ":portrait");
+    private static NotificationWindowTracker.Orientation displayOrientation(Context context) {
+        if (context == null || context.getResources() == null) return null;
+        int orientation = context.getResources().getConfiguration().orientation;
+        if (orientation == Configuration.ORIENTATION_PORTRAIT) {
+            return NotificationWindowTracker.Orientation.PORTRAIT;
+        }
+        if (orientation == Configuration.ORIENTATION_LANDSCAPE) {
+            return NotificationWindowTracker.Orientation.LANDSCAPE;
+        }
+        return null;
     }
 
-    private static WindowBounds bounds(Rect rect) {
-        return new WindowBounds(rect.left, rect.top, rect.right, rect.bottom);
+    private static NotificationWindowTracker.Window windowOf(
+            MiuiFreeFormManager.MiuiFreeFormStackInfo info) {
+        return new NotificationWindowTracker.Window(info.stackId, info.userId, info.packageName,
+                info.displayId, info.isInFreeFormMode(), info.inPinMode, info.isInMiniFreeFormMode());
+    }
+
+    private static WindowBounds boundsOf(Rect rect) {
+        return rect == null ? null : new WindowBounds(rect.left, rect.top, rect.right, rect.bottom);
+    }
+
+    private static void remember(Context context, NotificationWindowTracker.Position position) {
+        if (position == null || !rememberEnabled()) return;
+        try {
+            SharedPreferences preferences = context.getSharedPreferences(FILE, Context.MODE_PRIVATE);
+            String key = positionKey(position.identity(), position.orientation());
+            String encoded = position.bounds().encode();
+            if (!encoded.equals(preferences.getString(key, null))) {
+                preferences.edit().putString(key, encoded).apply();
+            }
+        } catch (Throwable e) {
+            XposedHelpers.log("Nuwa freeform placement write: " + e.getClass().getSimpleName());
+        }
+    }
+
+    private static boolean rememberEnabled() {
+        return MainModule.mPrefs.getBoolean(KEY);
+    }
+
+    private static String positionKey(NotificationWindowTracker.Identity identity,
+                                      NotificationWindowTracker.Orientation orientation) {
+        return identity.userId() + ":" + identity.packageName()
+                + (orientation == NotificationWindowTracker.Orientation.LANDSCAPE
+                ? ":landscape" : ":portrait");
     }
 }
