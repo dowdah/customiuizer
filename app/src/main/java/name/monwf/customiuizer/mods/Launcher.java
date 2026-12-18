@@ -59,11 +59,15 @@ import miui.security.SecurityManager;
 import name.monwf.customiuizer.MainModule;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHook;
+import name.monwf.customiuizer.mods.utils.DockLayout;
+import name.monwf.customiuizer.mods.utils.FolderLayout;
 import name.monwf.customiuizer.mods.utils.LauncherConfig;
 import name.monwf.customiuizer.mods.utils.ModuleHelper;
 import name.monwf.customiuizer.mods.utils.OverviewStyle;
 import name.monwf.customiuizer.mods.utils.ShakeManager;
+import name.monwf.customiuizer.mods.utils.ShortcutStyle;
 import name.monwf.customiuizer.mods.utils.WallpaperZoom;
+import name.monwf.customiuizer.mods.utils.WorkspaceSpacing;
 import name.monwf.customiuizer.mods.utils.XposedHelpers;
 import name.monwf.customiuizer.utils.Helpers;
 
@@ -402,7 +406,8 @@ public class Launcher {
         String pkgName = (String)XposedHelpers.callMethod(thisObject, "getPackageName");
         String actName = (String)XposedHelpers.callMethod(thisObject, "getClassName");
         UserHandle user = (UserHandle)XposedHelpers.getObjectField(thisObject, "user");
-        String newTitle = MainModule.mPrefs.getString("launcher_renameapps_list:" + pkgName + "|" + actName + "|" + user.hashCode(), "");
+        int userHash = user == null ? 0 : user.hashCode();
+        String newTitle = MainModule.mPrefs.getString(ShortcutStyle.key(pkgName, actName, userHash), "");
         if (!TextUtils.isEmpty(newTitle)) XposedHelpers.setObjectField(thisObject, "mLabel", newTitle);
     }
 
@@ -429,7 +434,8 @@ public class Launcher {
                                     String pkgName = (String)XposedHelpers.callMethod(shortcut, "getPackageName");
                                     String actName = (String)XposedHelpers.callMethod(shortcut, "getClassName");
                                     UserHandle user = (UserHandle)XposedHelpers.getObjectField(shortcut, "user");
-                                    if (("pref_key_launcher_renameapps_list:" + pkgName + "|" + actName + "|" + user.hashCode()).equals(key)) {
+                                    int userHash = user == null ? 0 : user.hashCode();
+                                    if (("pref_key_" + ShortcutStyle.key(pkgName, actName, userHash)).equals(key)) {
                                         CharSequence newStr = TextUtils.isEmpty(newTitle) ? (CharSequence)XposedHelpers.getAdditionalInstanceField(shortcut, "mLabelOrig") : newTitle;
                                         XposedHelpers.setObjectField(shortcut, "mLabel", newStr);
 
@@ -674,6 +680,30 @@ public class Launcher {
     }
 
     public static void HideSeekPointsHook(PackageReadyParam lpparam) {
+        ClassLoader loader = lpparam.getClassLoader();
+        boolean modern = ModuleHelper.findAndHookMethodSilently(
+                "com.miui.home.launcher.pageindicators.LauncherIndicator", loader,
+                "refreshIndicator", boolean.class, boolean.class, new MethodHook() {
+                    @Override
+                    protected void before(MethodHookParam param) {
+                        if (!MainModule.mPrefs.getBoolean("launcher_hideseekpoints")) return;
+                        try {
+                            Object indicators = XposedHelpers.getObjectField(param.getThisObject(), "mIndicators");
+                            if (indicators instanceof List<?> list) {
+                                for (Object item : list) {
+                                    if (item instanceof View view) {
+                                        view.animate().cancel();
+                                        view.setVisibility(View.GONE);
+                                    }
+                                }
+                            }
+                            param.returnAndSkip(null);
+                        } catch (Throwable t) {
+                            XposedHelpers.log("Modern indicator hide: " + t.getClass().getSimpleName());
+                        }
+                    }
+                });
+        if (modern) return;
         ModuleHelper.findAndHookMethod("com.miui.home.launcher.pageindicators.AllAppsIndicator", lpparam.getClassLoader(), "shouldHide", HookerClassHelper.returnConstant(true));
         ModuleHelper.findAndHookMethod("com.miui.home.launcher.pageindicators.AllAppsIndicator", lpparam.getClassLoader(), "hideAllAppsArrow", new MethodHook() {
             @Override
@@ -804,21 +834,21 @@ public class Launcher {
         });
     }
 
-    private static boolean installModernFolder(ClassLoader loader, int columns) {
+    private static boolean installModernFolder(ClassLoader loader, int storedColumns) {
         Class<?> view = findClassIfExists("com.miui.home.folder.FolderView", loader);
         if (view == null) return false;
         MethodHook grid = new MethodHook() {
             @Override
             protected void after(MethodHookParam param) {
-                if (XposedHelpers.getObjectField(param.getThisObject(), "mContent") instanceof GridView content
-                        && content.getNumColumns() != columns) {
-                    content.setNumColumns(columns);
+                if (XposedHelpers.getObjectField(param.getThisObject(), "mContent") instanceof GridView content) {
+                    int targetColumns = FolderLayout.columns(storedColumns, content.getNumColumns());
+                    if (content.getNumColumns() != targetColumns) content.setNumColumns(targetColumns);
                 }
             }
         };
         ModuleHelper.findAndHookMethodSilently(view, "onFinishInflate", grid);
         ModuleHelper.findAndHookMethodSilently(view, "resetFolderGridViewLayoutParams", grid);
-        if (columns > 3 || MainModule.mPrefs.getBoolean("launcher_folderwidth")) {
+        if (storedColumns > 3 || MainModule.mPrefs.getBoolean("launcher_folderwidth")) {
             ModuleHelper.findAndHookMethodSilently("com.miui.home.folder.FolderConfig", loader,
                     "getFolderGridViewWidth", Context.class, new MethodHook() {
                         @Override
@@ -830,7 +860,7 @@ public class Launcher {
                             int gap = Math.round(Helpers.dp2px(24));
                             int maximumWidth = Math.max(nativeWidth, screenWidth - gap);
                             int width = MainModule.mPrefs.getBoolean("launcher_folderwidth")
-                                    ? maximumWidth : Math.min(maximumWidth, Math.round(nativeWidth * columns / 3f));
+                                    ? maximumWidth : Math.min(maximumWidth, Math.round(nativeWidth * storedColumns / 3f));
                             param.setResult(width);
                         }
                     });
@@ -841,7 +871,20 @@ public class Launcher {
                     "setupView", boolean.class, folderIcon, new MethodHook() {
                         @Override
                         protected void after(MethodHookParam param) {
+                            Object gridView = ModuleHelper.getObjectFieldSilently(param.getThisObject(), "mAnimaFolderGridView");
+                            int nativeColumns = 3;
+                            if (gridView != null && gridView != ModuleHelper.NOT_EXIST_SYMBOL) {
+                                Object numColumns = ModuleHelper.callMethodSilently(gridView, "getNumColumns");
+                                if (numColumns instanceof Integer count && count > 0) nativeColumns = count;
+                            }
+                            int columns = FolderLayout.columns(storedColumns, nativeColumns);
                             XposedHelpers.setIntField(param.getThisObject(), "mFolderColumnCount", columns);
+                            if (gridView != null && gridView != ModuleHelper.NOT_EXIST_SYMBOL) {
+                                Object maxRow = ModuleHelper.callMethodSilently(gridView, "getMaxRow");
+                                if (maxRow instanceof Integer rows && rows > 0) {
+                                    XposedHelpers.setIntField(param.getThisObject(), "DISPLAY_COUNT_MAX", rows * columns);
+                                }
+                            }
                         }
                     });
         }
@@ -850,13 +893,15 @@ public class Launcher {
     }
 
     public static void FolderColumnsHook(PackageReadyParam lpparam) {
-        int cols = MainModule.mPrefs.getInt("launcher_folder_cols", 3);
-        if (installModernFolder(lpparam.getClassLoader(), cols)) return;
+        int storedCols = MainModule.mPrefs.getInt("launcher_folder_cols", 3);
+        if (installModernFolder(lpparam.getClassLoader(), storedCols)) return;
+        final int cols = FolderLayout.columns(storedCols, 3);
         ModuleHelper.findAndHookMethod("com.miui.home.launcher.Folder", lpparam.getClassLoader(), "onFinishInflate", new MethodHook() {
             @Override
             protected void after(MethodHookParam param) throws Throwable {
                 GridView mContent = (GridView) XposedHelpers.getObjectField(param.getThisObject(), "mContent");
-                mContent.setNumColumns(cols);
+                int target = FolderLayout.columns(storedCols, mContent.getNumColumns());
+                if (mContent.getNumColumns() != target) mContent.setNumColumns(target);
                 if (MainModule.mPrefs.getBoolean("launcher_folderwidth")) {
                     List containers = List.of(
                         XposedHelpers.getObjectField(param.getThisObject(), "mHeader")
@@ -879,7 +924,8 @@ public class Launcher {
             @Override
             protected void after(MethodHookParam param) throws Throwable {
                 GridView mContent = (GridView)param.getThisObject();
-                mContent.setNumColumns(cols);
+                int target = FolderLayout.columns(storedCols, mContent.getNumColumns());
+                if (mContent.getNumColumns() != target) mContent.setNumColumns(target);
             }
         });
         Class<?> FolderIconClass = findClass("com.miui.home.launcher.FolderIcon", lpparam.getClassLoader());
@@ -933,7 +979,7 @@ public class Launcher {
             protected void after(final MethodHookParam param) throws Throwable {
                 ViewGroup mIconContainer = (ViewGroup)XposedHelpers.getObjectField(param.getThisObject(), "mIconContainer");
                 if (mIconContainer == null || mIconContainer.getChildAt(0) == null) return;
-                float multx = (float)Math.sqrt(MainModule.mPrefs.getInt("launcher_iconscale", 100) / 100f);
+                float multx = ShortcutStyle.scale(MainModule.mPrefs.getInt("launcher_iconscale", 45));
                 mIconContainer.getChildAt(0).setScaleX(multx);
                 mIconContainer.getChildAt(0).setScaleY(multx);
             }
@@ -942,7 +988,7 @@ public class Launcher {
         ModuleHelper.findAndHookMethod("com.miui.home.launcher.ItemIcon", lpparam.getClassLoader(), "onFinishInflate", new MethodHook() {
             @Override
             protected void after(final MethodHookParam param) throws Throwable {
-                float multx = (float)Math.sqrt(MainModule.mPrefs.getInt("launcher_iconscale", 100) / 100f);
+                float multx = ShortcutStyle.scale(MainModule.mPrefs.getInt("launcher_iconscale", 45));
 
                 ViewGroup mIconContainer = (ViewGroup)XposedHelpers.getObjectField(param.getThisObject(), "mIconContainer");
                 if (mIconContainer != null && mIconContainer.getChildAt(0) != null) {
@@ -1004,7 +1050,7 @@ public class Launcher {
         ModuleHelper.findAndHookMethod("com.miui.home.launcher.ItemIcon", lpparam.getClassLoader(), "getIconLocation", new MethodHook() {
             @Override
             protected void after(final MethodHookParam param) throws Throwable {
-                float multx = (float)Math.sqrt(MainModule.mPrefs.getInt("launcher_iconscale", 100) / 100f);
+                float multx = ShortcutStyle.scale(MainModule.mPrefs.getInt("launcher_iconscale", 45));
                 Rect rect = (Rect)param.getResult();
                 if (rect == null) return;
                 rect.right = rect.left + Math.round(rect.width() * multx);
@@ -1018,7 +1064,7 @@ public class Launcher {
             protected void after(final MethodHookParam param) throws Throwable {
                 ViewGroup mIconContainer = (ViewGroup)XposedHelpers.getObjectField(param.getThisObject(), "mIconContainer");
                 if (mIconContainer == null || mIconContainer.getChildAt(0) == null) return;
-                float multx = (float)Math.sqrt(MainModule.mPrefs.getInt("launcher_iconscale", 100) / 100f);
+                float multx = ShortcutStyle.scale(MainModule.mPrefs.getInt("launcher_iconscale", 45));
                 mIconContainer.getChildAt(0).setScaleX(multx);
                 mIconContainer.getChildAt(0).setScaleY(multx);
             }
@@ -1094,8 +1140,10 @@ public class Launcher {
             protected void after(final MethodHookParam param) throws Throwable {
                 ViewGroup mTitleContainer = (ViewGroup)XposedHelpers.getObjectField(param.getThisObject(), "mTitleContainer");
                 if (mTitleContainer == null) return;
+                int stored = MainModule.mPrefs.getInt("launcher_titletopmargin", 0);
+                if (stored == 0) return;
                 ViewGroup.LayoutParams lp = mTitleContainer.getLayoutParams();
-                int opt = Math.round((MainModule.mPrefs.getInt("launcher_titletopmargin", 0) - 11) * mTitleContainer.getResources().getDisplayMetrics().density);
+                int opt = Math.round((stored - 11) * mTitleContainer.getResources().getDisplayMetrics().density);
                 if (lp instanceof RelativeLayout.LayoutParams) {
                     ((RelativeLayout.LayoutParams)lp).topMargin = opt;
                     mTitleContainer.setLayoutParams(lp);
@@ -1165,7 +1213,8 @@ public class Launcher {
     }
 
     public static void HorizontalSpacingRes() {
-        int opt = MainModule.mPrefs.getInt("launcher_horizmargin", 0) - 21;
+        Integer opt = WorkspaceSpacing.dp(MainModule.mPrefs.getInt("launcher_horizmargin", 0));
+        if (opt == null) return;
         MainModule.resHooks.setThemeValueReplacement("com.miui.home", "dimen", "workspace_cell_padding_side", opt);
         MainModule.resHooks.setThemeValueReplacement("com.miui.home", "dimen", "workspace_cell_padding_side_no_word", opt);
         MainModule.resHooks.setThemeValueReplacement("com.miui.home", "dimen", "workspace_cell_padding_side_rotatable", opt);
@@ -1187,35 +1236,52 @@ public class Launcher {
     }
 
     public static void DockMarginBottomHook(PackageReadyParam lpparam) {
-        int opt = MainModule.mPrefs.getInt("launcher_dock_bottommargin", 0);
-        ModuleHelper.findAndHookMethod("com.miui.home.launcher.compat.PhoneDeviceRules", lpparam.getClassLoader(), "calHotseatMarginBottom", int.class, new MethodHook() {
+        ModuleHelper.findAndHookMethod("com.miui.home.common.gridconfig.PhoneDeviceRules", lpparam.getClassLoader(), "calHotseatMarginBottom", int.class, new MethodHook() {
             @Override
             protected void before(final MethodHookParam param) throws Throwable {
+                int opt = MainModule.mPrefs.getInt("launcher_dock_bottommargin", 0);
+                if (opt <= 0) return;
                 param.returnAndSkip(Math.round(Helpers.dp2px(opt)));
             }
         });
     }
     public static void DockHeightHook(PackageReadyParam lpparam) {
-        int dockHeight = MainModule.mPrefs.getInt("launcher_dock_height", 60);
-        ModuleHelper.findAndHookMethod("com.miui.home.launcher.DeviceConfig", lpparam.getClassLoader(), "calcHotSeatsHeight", Context.class, boolean.class, new MethodHook() {
-            @Override
-            protected void before(final MethodHookParam param) throws Throwable {
-                param.returnAndSkip(Math.round(Helpers.dp2px(dockHeight)));
-            }
-        });
-    }
-    public static void WorkspaceCellPaddingTopHook(PackageReadyParam lpparam) {
-        int opt = MainModule.mPrefs.getInt("launcher_topmargin", 0) - 21;
         MethodHook hook = new MethodHook() {
             @Override
             protected void before(final MethodHookParam param) throws Throwable {
+                Integer dockHeight = DockLayout.height(MainModule.mPrefs.getInt("launcher_dock_height", 60));
+                if (dockHeight == null) return;
+                param.returnAndSkip(Math.round(Helpers.dp2px(dockHeight)));
+            }
+        };
+        boolean hooked = ModuleHelper.findAndHookMethodSilently(
+                "com.miui.home.common.gridconfig.GridSizeCalRules", lpparam.getClassLoader(),
+                "getHotseatHeight", hook);
+        if (hooked) {
+            ModuleHelper.findAndHookMethodSilently("com.miui.home.common.device.DeviceConfigs",
+                    lpparam.getClassLoader(), "getHotSeatsCellHeight", hook);
+        }
+        if (!hooked) {
+            ModuleHelper.findAndHookMethodSilently("com.miui.home.launcher.DeviceConfig", lpparam.getClassLoader(),
+                    "calcHotSeatsHeight", Context.class, boolean.class, hook);
+        }
+    }
+    public static void WorkspaceCellPaddingTopHook(PackageReadyParam lpparam) {
+        MethodHook hook = new MethodHook() {
+            @Override
+            protected void before(final MethodHookParam param) throws Throwable {
+                Integer opt = WorkspaceSpacing.dp(MainModule.mPrefs.getInt("launcher_topmargin", 0));
+                if (opt == null) return;
                 param.returnAndSkip(Math.round(Helpers.dp2px(opt)));
             }
         };
 
-        boolean newLauncher = ModuleHelper.findAndHookMethodSilently("com.miui.home.launcher.DeviceConfig", lpparam.getClassLoader(), "getWorkspaceCellPaddingTop", Context.class, hook);
+        boolean newLauncher = ModuleHelper.findAndHookMethodSilently(
+                "com.miui.home.common.device.DeviceConfigs", lpparam.getClassLoader(),
+                "getWorkspaceCellPaddingTop", hook);
         if (!newLauncher) {
-            ModuleHelper.findAndHookMethod("com.miui.home.launcher.DeviceConfig", lpparam.getClassLoader(), "getWorkspaceCellPaddingTop", hook);
+            ModuleHelper.findAndHookMethodSilently("com.miui.home.launcher.DeviceConfig", lpparam.getClassLoader(),
+                    "getWorkspaceCellPaddingTop", Context.class, hook);
         }
     }
 
@@ -1234,23 +1300,18 @@ public class Launcher {
     }
 
     public static void HorizontalWidgetSpacingHook(PackageReadyParam lpparam) {
-        ModuleHelper.hookAllMethods("com.miui.home.launcher.DeviceConfig", lpparam.getClassLoader(), "getMiuiWidgetSizeSpec", new MethodHook() {
+        ModuleHelper.hookAllMethods("com.miui.home.common.device.DeviceConfigs", lpparam.getClassLoader(), "getMiuiWidgetSizeSpec", new MethodHook() {
             @Override
             protected void after(final MethodHookParam param) throws Throwable {
-                if (param.getArgs().length < 4) return;
+                if (param.getArgs().length < 3 || !(param.getResult() instanceof Long)) return;
                 long spec = (long)param.getResult();
                 long width = spec >> 32;
-                long height = spec - ((spec >> 32) << 32);
-                int opt = Math.round((MainModule.mPrefs.getInt("launcher_horizwidgetmargin", 0) - 21) * Resources.getSystem().getDisplayMetrics().density) * 2;
+                long height = spec & 0xffffffffL;
+                Integer dp = WorkspaceSpacing.dp(MainModule.mPrefs.getInt("launcher_horizwidgetmargin", 0));
+                if (dp == null) return;
+                int opt = Math.round(dp * Resources.getSystem().getDisplayMetrics().density) * 2;
                 width -= opt;
                 param.setResult((width << 32) | height);
-            }
-        });
-
-        ModuleHelper.hookAllMethods("com.miui.home.launcher.MIUIWidgetUtil", lpparam.getClassLoader(), "getMiuiWidgetPadding", new MethodHook() {
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                param.setResult(new Rect());
             }
         });
     }
@@ -1337,8 +1398,9 @@ public class Launcher {
         MethodHook capacity = new MethodHook() {
             @Override
             protected void after(MethodHookParam param) {
-                if (MainModule.mPrefs.getBoolean("launcher_unlockhotseat") && param.getResult() instanceof Integer max) {
-                    param.setResult(Math.max(max, 7));
+                if (param.getResult() instanceof Integer max) {
+                    param.setResult(DockLayout.limit(max,
+                            MainModule.mPrefs.getBoolean("launcher_unlockhotseat")));
                 }
             }
         };
@@ -1446,7 +1508,7 @@ public class Launcher {
                         Object launcher = XposedHelpers.callStaticMethod(appCls, "getLauncher");
                         if (launcher == null) return;
                         if (MainModule.mPrefs.getBoolean("launcher_closedrawer")) XposedHelpers.callMethod(launcher, "hideAppView");
-                        if (MainModule.mPrefs.getStringAsInt("launcher_closefolders", 1) > 1) XposedHelpers.callMethod(launcher, "closeFolder");
+                        if (MainModule.mPrefs.getStringAsInt("launcher_closefolders", 1) == 2) XposedHelpers.callMethod(launcher, "closeFolder");
                     }
                 });
             }
