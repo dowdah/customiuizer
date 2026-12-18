@@ -37,6 +37,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.FrameLayout;
 import android.widget.GridView;
 import android.widget.RelativeLayout;
@@ -47,6 +48,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.lang.reflect.Method;
 
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam;
@@ -59,7 +61,9 @@ import name.monwf.customiuizer.mods.utils.HookerClassHelper;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHook;
 import name.monwf.customiuizer.mods.utils.LauncherConfig;
 import name.monwf.customiuizer.mods.utils.ModuleHelper;
+import name.monwf.customiuizer.mods.utils.OverviewStyle;
 import name.monwf.customiuizer.mods.utils.ShakeManager;
+import name.monwf.customiuizer.mods.utils.WallpaperZoom;
 import name.monwf.customiuizer.mods.utils.XposedHelpers;
 import name.monwf.customiuizer.utils.Helpers;
 
@@ -1346,44 +1350,68 @@ public class Launcher {
         }
     }
 
+    private static final ThreadLocal<Float> recentsBlurOverride = new ThreadLocal<>();
+
+    private static Object withRecentsBlurScope(XposedInterface.Chain chain) throws Throwable {
+        Float override = OverviewStyle.blur(MainModule.mPrefs.getInt("system_recents_blur", 100), true);
+        if (override == null) return chain.proceed();
+        Float previous = recentsBlurOverride.get();
+        recentsBlurOverride.set(override);
+        try {
+            return chain.proceed();
+        } finally {
+            if (previous == null) recentsBlurOverride.remove();
+            else recentsBlurOverride.set(previous);
+        }
+    }
+
+    private static Object overrideRecentsFastBlur(XposedInterface.Chain chain) throws Throwable {
+        Float override = recentsBlurOverride.get();
+        if (override == null || chain.getArgs().isEmpty()
+                || !(chain.getArgs().get(0) instanceof Float)) return chain.proceed();
+        Object[] args = chain.getArgs().toArray();
+        args[0] = override;
+        return chain.proceed(args);
+    }
+
     public static void RecentsBlurRatioHook(PackageReadyParam lpparam) {
-        Class<?> utilsClass = findClassIfExists("com.miui.home.launcher.common.BlurUtils", lpparam.getClassLoader());
+        ClassLoader loader = lpparam.getClassLoader();
+        Class<?> utilsClass = findClassIfExists("com.miui.home.launcher.common.BlurUtils", loader);
         if (utilsClass == null) {
             XposedHelpers.log("RecentsBlurRatioHook", "Cannot find blur utility class");
             return;
         }
-
-        ModuleHelper.hookAllMethods(utilsClass, "fastBlurWhenEnterRecents", new MethodHook() {
-            @Override
-            protected void before(final MethodHookParam param) throws Throwable {
-                boolean mIsFromFsGesture = XposedHelpers.getBooleanField(param.getArgs()[1], "mIsFromFsGesture");
-                if (!mIsFromFsGesture) {
-                    Activity launcher = (Activity) param.getArgs()[0];
-                    float blurRatio = MainModule.mPrefs.getInt("system_recents_blur", 100) / 100f;
-                    XposedHelpers.callStaticMethod(utilsClass, "fastBlur", blurRatio, launcher.getWindow(), param.getArgs()[2]);
-                    param.returnAndSkip(null);
-                }
+        Class<?> baseLauncher = findClassIfExists("com.miui.home.launcher.BaseLauncher", loader);
+        Class<?> launcherState = findClassIfExists("com.miui.home.launcher.LauncherState", loader);
+        boolean installed = false;
+        if (baseLauncher != null && launcherState != null) {
+            Method enterRecents = XposedHelpers.findMethodExactIfExists(utilsClass, "fastBlurWhenEnterRecents",
+                    baseLauncher, launcherState, boolean.class);
+            if (enterRecents != null) {
+                XposedHelpers.moduleInst.hook(enterRecents).intercept(Launcher::withRecentsBlurScope);
+                installed = true;
             }
-        });
-        ModuleHelper.hookAllMethods(utilsClass, "fastBlurWhenGestureResetTaskView", new MethodHook() {
-            @Override
-            protected void before(final MethodHookParam param) throws Throwable {
-                XposedHelpers.setAdditionalStaticField(utilsClass, "customBlurRatio", true);
+            Method resetTaskView = XposedHelpers.findMethodExactIfExists(utilsClass, "fastBlurWhenGestureResetTaskView",
+                    baseLauncher, boolean.class);
+            if (resetTaskView != null) {
+                XposedHelpers.moduleInst.hook(resetTaskView).intercept(Launcher::withRecentsBlurScope);
+                installed = true;
             }
-        });
-
-        ModuleHelper.hookAllMethods(utilsClass, "fastBlur", new MethodHook() {
-            @Override
-            protected void before(final MethodHookParam param) throws Throwable {
-                if (param.getArgs().length == 3) {
-                    if (XposedHelpers.getAdditionalStaticField(utilsClass, "customBlurRatio") != null) {
-                        float blurRatio = MainModule.mPrefs.getInt("system_recents_blur", 100) / 100f;
-                        param.getArgs()[0] = blurRatio;
-                        XposedHelpers.removeAdditionalStaticField(utilsClass, "customBlurRatio");
-                    }
-                }
-            }
-        });
+        }
+        Method fastBlur = XposedHelpers.findMethodExactIfExists(utilsClass, "fastBlur",
+                float.class, Window.class, boolean.class);
+        if (fastBlur != null) {
+            XposedHelpers.moduleInst.hook(fastBlur).intercept(Launcher::overrideRecentsFastBlur);
+            installed = true;
+        }
+        Method fastBlurTimed = XposedHelpers.findMethodExactIfExists(utilsClass, "fastBlur",
+                float.class, Window.class, boolean.class, long.class);
+        if (fastBlurTimed != null) {
+            XposedHelpers.moduleInst.hook(fastBlurTimed).intercept(Launcher::overrideRecentsFastBlur);
+            installed = true;
+        }
+        XposedHelpers.log(installed ? "Nuwa recents blur scope connected"
+                : "Nuwa recents blur scope unavailable");
     }
 
     public static void CloseFolderOrDrawerOnLaunchShortcutMenuHook(PackageReadyParam lpparam) {
@@ -1548,32 +1576,75 @@ public class Launcher {
         );
     }
 
+    private static boolean isRecentWallpaperRequest(Object request) {
+        if (request == null) return false;
+        try {
+            Object companion = XposedHelpers.getStaticObjectField(request.getClass(), "Companion");
+            Object recent = XposedHelpers.callMethod(companion, "getRecentStateParams");
+            Object recentZoom = XposedHelpers.callMethod(recent, "getZoomOut");
+            Object requestZoom = XposedHelpers.callMethod(request, "getZoomOut");
+            return recentZoom instanceof Float expected && requestZoom instanceof Float actual
+                    && Math.abs(expected - actual) < 0.0001f;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static boolean suppressWallpaperZoom(Object request) {
+        boolean desktop = MainModule.mPrefs.getBoolean("launcher_disable_wallpaperscale");
+        boolean recents = MainModule.mPrefs.getBoolean("system_recents_disable_wallpaperscale");
+        if (!desktop && !recents) return false;
+        return WallpaperZoom.suppress(desktop, recents, !desktop && isRecentWallpaperRequest(request));
+    }
+
     public static void DisableLauncherWallpaperScale(PackageReadyParam lpparam) {
-        Class<?> WallpaperZoomManagerKtClass = findClassIfExists("com.miui.home.launcher.wallpaper.WallpaperZoomManagerKt", lpparam.getClassLoader());
-        if (MainModule.mPrefs.getBoolean("launcher_disable_wallpaperscale")) {
-            XposedHelpers.setStaticBooleanField(WallpaperZoomManagerKtClass, "ZOOM_ENABLED", false);
-            ModuleHelper.findAndHookMethod("com.miui.home.recents.DimLayer", lpparam.getClassLoader(), "isSupportDim", HookerClassHelper.returnConstant(false));
+        ClassLoader loader = lpparam.getClassLoader();
+        Class<?> wallpaperParam = findClassIfExists("com.miui.home.recents.anim.WallpaperParam", loader);
+        if (wallpaperParam == null) {
+            XposedHelpers.log("Launcher wallpaper zoom request entry unavailable");
             return;
         }
-        ModuleHelper.hookAllMethods("com.miui.home.recents.OverviewState", lpparam.getClassLoader(), "onStateEnabled", new MethodHook() {
+        MethodHook requestHook = new MethodHook() {
             @Override
-            protected void before(final MethodHookParam param) throws Throwable {
-                if (WallpaperZoomManagerKtClass != null) {
-                    XposedHelpers.setStaticBooleanField(WallpaperZoomManagerKtClass, "ZOOM_ENABLED", false);
-                }
+            protected void before(MethodHookParam param) {
+                Object request = param.getArgsCount() > 0 ? param.getArgs()[0] : null;
+                if (suppressWallpaperZoom(request)) param.returnAndSkip(null);
             }
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                if (WallpaperZoomManagerKtClass != null) {
-                    XposedHelpers.setStaticBooleanField(WallpaperZoomManagerKtClass, "ZOOM_ENABLED", true);
-                }
+        };
+        int hooked = 0;
+        for (String className : new String[] {
+                "com.miui.home.recents.anim.LocalWallpaperElement",
+                "com.miui.home.recents.anim.SystemWallpaperElement"
+        }) {
+            Class<?> elementClass = findClassIfExists(className, loader);
+            if (elementClass == null) continue;
+            if (XposedHelpers.findMethodExactIfExists(elementClass, "animTo", wallpaperParam) != null
+                    && ModuleHelper.findAndHookMethodSilently(elementClass, "animTo", wallpaperParam, requestHook)) {
+                hooked++;
             }
-        });
+            if (XposedHelpers.findMethodExactIfExists(elementClass, "setTo", wallpaperParam) != null
+                    && ModuleHelper.findAndHookMethodSilently(elementClass, "setTo", wallpaperParam, requestHook)) {
+                hooked++;
+            }
+        }
+        Class<?> legacyZoom = findClassIfExists("com.miui.home.launcher.wallpaper.WallpaperZoomManagerKt", loader);
+        if (legacyZoom != null && MainModule.mPrefs.getBoolean("launcher_disable_wallpaperscale")) {
+            XposedHelpers.setStaticBooleanField(legacyZoom, "ZOOM_ENABLED", false);
+        }
+        XposedHelpers.log(hooked > 0 ? "Nuwa wallpaper zoom request hooks: " + hooked
+                : "Launcher wallpaper zoom request entry unavailable");
     }
 
     public static void HideStatusBarInRecentsHook(PackageReadyParam lpparam) {
-        ModuleHelper.findAndHookMethod("com.miui.home.launcher.common.DeviceLevelUtils", lpparam.getClassLoader(), "isHideStatusBarWhenEnterRecents", HookerClassHelper.returnConstant(true));
-        ModuleHelper.findAndHookMethod("com.miui.home.launcher.DeviceConfig", lpparam.getClassLoader(), "keepStatusBarShowingForBetterPerformance", HookerClassHelper.returnConstant(false));
+        ClassLoader loader = lpparam.getClassLoader();
+        boolean stateHook = ModuleHelper.findAndHookMethodSilently(
+                "com.miui.home.launcher.common.StatusBarUtils", loader,
+                "isHideStatusBarWhenEnterRecents", HookerClassHelper.returnConstant(true));
+        boolean windowHook = ModuleHelper.findAndHookMethodSilently(
+                "com.miui.home.launcher.DeviceConfig", loader,
+                "keepStatusBarShowingForBetterPerformance", HookerClassHelper.returnConstant(false));
+        XposedHelpers.log(stateHook && windowHook ? "Nuwa recents status bar visibility hooks connected"
+                : "Nuwa recents status bar visibility hooks partial: state=" + stateHook + " window=" + windowHook);
     }
 
     public static void DisableLauncherLogHook(PackageReadyParam lpparam) {

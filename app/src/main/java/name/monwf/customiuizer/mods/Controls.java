@@ -40,6 +40,7 @@ import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam;
 import io.github.libxposed.api.XposedModuleInterface.SystemServerStartingParam;
 import name.monwf.customiuizer.MainModule;
 import name.monwf.customiuizer.R;
+import name.monwf.customiuizer.mods.utils.BackArea;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHook;
 import name.monwf.customiuizer.mods.utils.ModuleHelper;
@@ -609,68 +610,88 @@ public class Controls {
 		});
 	}
 
-	public static void BackGestureAreaHeightHook(PackageReadyParam lpparam) {
-		Class<?> GestureStubView = findClassIfExists("com.miui.home.recents.GestureStubView", lpparam.getClassLoader());
-		if (GestureStubView == null) return;
-		Method updateGestureTouchHeight = ModuleHelper.findFirstMethodByName(GestureStubView, "updateGestureTouchHeight");
-		if (updateGestureTouchHeight != null) {
-			ModuleHelper.hookMethod(updateGestureTouchHeight, new MethodHook() {
-				@Override
-				protected void before(final MethodHookParam param) throws Throwable {
-					int pct = MainModule.mPrefs.getInt("controls_fsg_coverage", 60);
-					int i = XposedHelpers.getIntField(param.getThisObject(), "mRotation");
-					float f = pct / 100f;
-					if (i == 0 || i == 2) {
-						int mScreenHeight = XposedHelpers.getIntField(param.getThisObject(), "mScreenHeight");
-						XposedHelpers.setObjectField(param.getThisObject(), "mGestureTouchHeight", (int) (mScreenHeight * f));
-					}
-					else {
-						int mScreenWidth = XposedHelpers.getIntField(param.getThisObject(), "mScreenWidth");
-						XposedHelpers.setObjectField(param.getThisObject(), "mGestureTouchHeight", (int) (mScreenWidth * f));
-					}
-					param.returnAndSkip(null);
-				}
-			});
-		}
-		else {
-			ModuleHelper.findAndHookMethod(GestureStubView, "getGestureStubWindowParam", new MethodHook() {
-				@Override
-				protected void after(final MethodHookParam param) throws Throwable {
-					WindowManager.LayoutParams lp = (WindowManager.LayoutParams)param.getResult();
-					int pct = MainModule.mPrefs.getInt("controls_fsg_coverage", 60);
-					lp.height = Math.round(lp.height / 60.0f * pct);
-					param.setResult(lp);
-				}
-			});
-		}
-	}
+    public static void BackGestureAreaHeightHook(PackageReadyParam lpparam) {
+        Class<?> gestureStubView = findClassIfExists("com.miui.home.recents.GestureStubView", lpparam.getClassLoader());
+        if (gestureStubView == null) return;
+        Method updateGestureTouchHeight = XposedHelpers.findMethodExactIfExists(gestureStubView, "updateGestureTouchHeight");
+        if (updateGestureTouchHeight != null) {
+            XposedHelpers.moduleInst.hook(updateGestureTouchHeight).intercept(chain -> {
+                int pct = MainModule.mPrefs.getInt("controls_fsg_coverage", 60);
+                if (pct == 60) return chain.proceed();
+                Object stub = chain.getThisObject();
+                int rotation = XposedHelpers.getIntField(stub, "mRotation");
+                int screenWidth = XposedHelpers.getIntField(stub, "mScreenWidth");
+                int screenHeight = XposedHelpers.getIntField(stub, "mScreenHeight");
+                XposedHelpers.setIntField(stub, "mGestureTouchHeight",
+                        BackArea.height(screenWidth, screenHeight, rotation, pct));
+                return null;
+            });
+            return;
+        }
+        ModuleHelper.findAndHookMethod(gestureStubView, "getGestureStubWindowParam", new MethodHook() {
+            @Override
+            protected void after(final MethodHookParam param) throws Throwable {
+                int pct = MainModule.mPrefs.getInt("controls_fsg_coverage", 60);
+                if (pct == 60) return;
+                if (!(param.getResult() instanceof WindowManager.LayoutParams lp)) return;
+                try {
+                    int rotation = XposedHelpers.getIntField(param.getThisObject(), "mRotation");
+                    int screenWidth = XposedHelpers.getIntField(param.getThisObject(), "mScreenWidth");
+                    int screenHeight = XposedHelpers.getIntField(param.getThisObject(), "mScreenHeight");
+                    lp.height = BackArea.height(screenWidth, screenHeight, rotation, pct);
+                } catch (Throwable ignored) {
+                    if (lp.height > 0) lp.height = (int) Math.round(lp.height * (pct / 60.0));
+                }
+                param.setResult(lp);
+            }
+        });
+    }
 
-	public static void BackGestureAreaWidthHook(PackageReadyParam lpparam) {
-		ModuleHelper.findAndHookMethod("com.miui.home.recents.GestureStubView", lpparam.getClassLoader(), "initScreenSizeAndDensity", int.class, new MethodHook() {
-			@Override
-			protected void after(final MethodHookParam param) throws Throwable {
-				int pct = MainModule.mPrefs.getInt("controls_fsg_width", 100);
-				if (pct == 100) return;
-				int mGestureStubDefaultSize = XposedHelpers.getIntField(param.getThisObject(), "mGestureStubDefaultSize");
-				int mGestureStubSize  = XposedHelpers.getIntField(param.getThisObject(), "mGestureStubSize");
-				mGestureStubDefaultSize = Math.round(mGestureStubDefaultSize * pct / 100f);
-				mGestureStubSize = Math.round(mGestureStubSize * pct / 100f);
-				XposedHelpers.setIntField(param.getThisObject(), "mGestureStubDefaultSize", mGestureStubDefaultSize);
-				XposedHelpers.setIntField(param.getThisObject(), "mGestureStubSize", mGestureStubSize);
-			}
-		});
+    public static void BackGestureAreaWidthHook(PackageReadyParam lpparam) {
+        Class<?> gestureStubView = findClassIfExists("com.miui.home.recents.GestureStubView", lpparam.getClassLoader());
+        if (gestureStubView == null) return;
+        MethodHook rescaleOnInit = new MethodHook() {
+            @Override
+            protected void after(final MethodHookParam param) throws Throwable {
+                int pct = widthPercent();
+                if (pct <= 100) return;
+                int nativeDefault = XposedHelpers.getIntField(param.getThisObject(), "mGestureStubDefaultSize");
+                int nativeSize = XposedHelpers.getIntField(param.getThisObject(), "mGestureStubSize");
+                if (nativeDefault > 0) {
+                    XposedHelpers.setIntField(param.getThisObject(), "mGestureStubDefaultSize",
+                            BackArea.width(nativeDefault, pct));
+                }
+                if (nativeSize > 0) {
+                    XposedHelpers.setIntField(param.getThisObject(), "mGestureStubSize",
+                            BackArea.width(nativeSize, pct));
+                }
+            }
+        };
+        boolean installed;
+        Method noArg = XposedHelpers.findMethodExactIfExists(gestureStubView, "initScreenSizeAndDensity");
+        if (noArg != null) {
+            installed = ModuleHelper.findAndHookMethodSilently(gestureStubView, "initScreenSizeAndDensity", rescaleOnInit);
+        } else {
+            Method withArg = XposedHelpers.findMethodExactIfExists(gestureStubView, "initScreenSizeAndDensity", int.class);
+            installed = withArg != null && ModuleHelper.findAndHookMethodSilently(
+                    gestureStubView, "initScreenSizeAndDensity", int.class, rescaleOnInit);
+        }
+        if (!installed) return;
+        ModuleHelper.findAndHookMethodSilently(gestureStubView, "setSize", int.class, new MethodHook() {
+            @Override
+            protected void before(final MethodHookParam param) throws Throwable {
+                int pct = widthPercent();
+                if (pct <= 100 || param.getArgsCount() < 1 || !(param.getArgs()[0] instanceof Integer incoming)) return;
+                int currentDefault = XposedHelpers.getIntField(param.getThisObject(), "mGestureStubDefaultSize");
+                if (incoming == currentDefault) return;
+                param.getArgs()[0] = BackArea.width(incoming, pct);
+            }
+        });
+    }
 
-		ModuleHelper.findAndHookMethod("com.miui.home.recents.GestureStubView", lpparam.getClassLoader(), "setSize", int.class, new MethodHook() {
-			@Override
-			protected void before(final MethodHookParam param) throws Throwable {
-				int pct = MainModule.mPrefs.getInt("controls_fsg_width", 100);
-				if (pct == 100) return;
-				int mGestureStubDefaultSize = XposedHelpers.getIntField(param.getThisObject(), "mGestureStubDefaultSize");
-				if ((int)param.getArgs()[0] == mGestureStubDefaultSize) return;
-				param.getArgs()[0] = Math.round((int)param.getArgs()[0] * pct / 100f);
-			}
-		});
-	}
+    private static int widthPercent() {
+        return Math.max(100, Math.min(400, MainModule.mPrefs.getInt("controls_fsg_width", 100)));
+    }
 
 	public static void HideNavBarHook(PackageReadyParam lpparam) {
 //		ModuleHelper.hookAllConstructors("com.android.systemui.recents.OverviewProxyService", lpparam.getClassLoader(), new MethodHook() {
