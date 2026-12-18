@@ -8,6 +8,7 @@ import static name.monwf.customiuizer.mods.utils.XposedHelpers.findClass;
 import static name.monwf.customiuizer.mods.utils.XposedHelpers.findClassIfExists;
 
 import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -91,6 +92,7 @@ import androidx.core.content.res.ResourcesCompat;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.net.NetworkInterface;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -119,9 +121,12 @@ import name.monwf.customiuizer.R;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHook;
 import name.monwf.customiuizer.mods.utils.ModuleHelper;
+import name.monwf.customiuizer.mods.utils.CollapseRule;
 import name.monwf.customiuizer.mods.utils.ResourceHooks;
+import name.monwf.customiuizer.mods.utils.SliderReadout;
 import name.monwf.customiuizer.mods.utils.StatusBarNetworkSpeed;
 import name.monwf.customiuizer.mods.utils.StepCounterController;
+import name.monwf.customiuizer.mods.utils.VolumeBlur;
 import name.monwf.customiuizer.mods.utils.XposedHelpers;
 import name.monwf.customiuizer.utils.BatteryIndicator;
 import name.monwf.customiuizer.utils.Helpers;
@@ -129,6 +134,30 @@ import name.monwf.customiuizer.utils.PrefMap;
 
 public class SystemUI {
     private final static String StatusBarCls = "com.android.systemui.statusbar.phone.CentralSurfacesImpl";
+    private static final Map<ClassLoader, Set<String>> panelFeatures = new WeakHashMap<>();
+
+    /**
+     * Installs one control-center feature at most once per live plugin loader. Failed installs
+     * stay unrecorded so a later loader can retry; the weak map never pins an old loader.
+     */
+    public static void installPanelFeature(ClassLoader loader, String feature, Runnable install) {
+        if (loader == null || feature == null || feature.isEmpty() || install == null) return;
+        synchronized (panelFeatures) {
+            Set<String> installed = panelFeatures.get(loader);
+            if (installed != null && installed.contains(feature)) return;
+            try {
+                install.run();
+            } catch (Throwable t) {
+                XposedHelpers.log("Panel feature " + feature + " unavailable: " + t.getClass().getSimpleName());
+                return;
+            }
+            if (installed == null) {
+                installed = new HashSet<>();
+                panelFeatures.put(loader, installed);
+            }
+            installed.add(feature);
+        }
+    }
 
     public static void setupStatusBar(Context mContext) {
         if (MainModule.mPrefs.getBoolean("system_statusbar_topmargin")) {
@@ -1834,57 +1863,302 @@ public class SystemUI {
         }
     }
 
-    private static float blurCollapsed = 0.0f;
-    private static float blurExpanded = 0.0f;
+    private static final String VOLUME_PANEL_CONTROLLER = "com.android.systemui.miui.volume.VolumePanelViewController";
+    private static final String VOLUME_DIALOG_CONTROLLER = "com.android.systemui.miui.volume.VolumePanelDialogController";
+    private static final String VOLUME_BLUR_UTILS = "miui.systemui.util.BlurUtils";
+    private static final long VOLUME_BLUR_ANIM_MS = 180L;
+    private static final Object volumeBlurPrefLock = new Object();
+    private static boolean volumeBlurPrefObserverInstalled;
+    private static WeakReference<Object> activeVolumeBlurController = new WeakReference<>(null);
 
+    private static final class VolumeBlurBinding {
+        final Window window;
+        final Drawable originalBackground;
+        final int originalBlurRadius;
+        float currentRatio;
+        ValueAnimator animator;
+
+        VolumeBlurBinding(Window window, Drawable originalBackground, int originalBlurRadius, float currentRatio) {
+            this.window = window;
+            this.originalBackground = originalBackground;
+            this.originalBlurRadius = originalBlurRadius;
+            this.currentRatio = currentRatio;
+        }
+    }
+
+    private static boolean volumeBlurConfigured() {
+        return MainModule.mPrefs.getInt("system_volumeblur_collapsed", 0) > 0
+                || MainModule.mPrefs.getInt("system_volumeblur_expanded", 0) > 0;
+    }
+
+    /** Installs the current volume panel blur implementation, or a fully-matched legacy fallback. */
+    public static void VolumePanelBlurHook(ClassLoader classLoader) {
+        if (!volumeBlurConfigured()) return;
+        installPanelFeature(classLoader, "volume-blur", () -> {
+            if (installVolumePanelBlur(classLoader)) {
+                ensureVolumeBlurPrefObserver();
+                return;
+            }
+            if (installLegacyVolumeBlur(classLoader)) {
+                ensureVolumeBlurPrefObserver();
+                return;
+            }
+            throw new IllegalStateException("volume blur interface unavailable");
+        });
+    }
+
+    /** Legacy entry retained for callers that only want the old dialog implementation. */
     public static void BlurVolumeDialogBackgroundHook(ClassLoader classLoader) {
-        ModuleHelper.findAndHookMethod("com.android.systemui.miui.volume.MiuiVolumeDialogImpl", classLoader, "updateDialogWindowH", boolean.class, new MethodHook() {
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                Window mWindow = (Window) XposedHelpers.getObjectField(param.getThisObject(), "mWindow");
-                mWindow.setDimAmount(0.0f);
-                boolean mExpanded = XposedHelpers.getBooleanField(param.getThisObject(), "mExpanded");
-                float blurRatio = blurCollapsed;
-                boolean isVisible = (boolean) param.getArgs()[0];
-                if (mExpanded && !isVisible) {
-                    blurRatio = blurExpanded;
-                }
-                if (!mExpanded && blurCollapsed > 0.001f) {
-                    mWindow.clearFlags(8);
-                }
-                if (mExpanded) {
-                    XposedHelpers.callMethod(param.getThisObject(), "startBlurAnim", 0f, blurRatio, 0);
-                }
+        if (!volumeBlurConfigured()) return;
+        installPanelFeature(classLoader, "volume-blur-legacy", () -> {
+            if (!installLegacyVolumeBlur(classLoader)) {
+                throw new IllegalStateException("legacy volume blur interface unavailable");
             }
+            ensureVolumeBlurPrefObserver();
         });
-        ModuleHelper.findAndHookMethod("com.android.systemui.miui.volume.MiuiVolumeDialogImpl", classLoader, "showH", int.class, new MethodHook() {
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                if (blurCollapsed > 0.001f) {
-                    Window mWindow = (Window) XposedHelpers.getObjectField(param.getThisObject(), "mWindow");
-                    mWindow.clearFlags(8);
-                    XposedHelpers.callMethod(param.getThisObject(), "startBlurAnim", 0f, blurCollapsed, 0);
+    }
+
+    private static void ensureVolumeBlurPrefObserver() {
+        synchronized (volumeBlurPrefLock) {
+            if (volumeBlurPrefObserverInstalled) return;
+            volumeBlurPrefObserverInstalled = true;
+            final Handler main = new Handler(Looper.getMainLooper());
+            ModuleHelper.observePreferenceChange(new ModuleHelper.PreferenceObserver() {
+                @Override
+                public void onChange(String key) {
+                    if (!"pref_key_system_volumeblur_collapsed".equals(key)
+                            && !"pref_key_system_volumeblur_expanded".equals(key)) return;
+                    Object controller = activeVolumeBlurController.get();
+                    if (controller != null) main.post(() -> applyVolumePanelBlur(controller));
                 }
-            }
-        });
-        ModuleHelper.hookAllMethods("com.android.systemui.miui.volume.MiuiVolumeDialogImpl", classLoader, "initDialog", new MethodHook() {
+            });
+        }
+    }
+
+    private static boolean installVolumePanelBlur(ClassLoader classLoader) {
+        Class<?> viewControllerClass = findClassIfExists(VOLUME_PANEL_CONTROLLER, classLoader);
+        Class<?> dialogControllerClass = findClassIfExists(VOLUME_DIALOG_CONTROLLER, classLoader);
+        Class<?> blurUtilsClass = findClassIfExists(VOLUME_BLUR_UTILS, classLoader);
+        if (viewControllerClass == null || dialogControllerClass == null || blurUtilsClass == null) return false;
+
+        Field expandedField = XposedHelpers.findFieldIfExists(viewControllerClass, "mExpanded");
+        Field controllerField = XposedHelpers.findFieldIfExists(viewControllerClass, "mVolumePanelDialogController");
+        if (expandedField == null || expandedField.getType() != boolean.class
+                || controllerField == null || !controllerField.getType().isAssignableFrom(dialogControllerClass)) return false;
+        Field windowField = XposedHelpers.findFieldIfExists(dialogControllerClass, "mWindow");
+        Field blurField = XposedHelpers.findFieldIfExists(dialogControllerClass, "mBlurUtils");
+        Field callbackField = XposedHelpers.findFieldIfExists(dialogControllerClass, "mCallback");
+        if (windowField == null || !Window.class.isAssignableFrom(windowField.getType())
+                || blurField == null || !blurField.getType().isAssignableFrom(blurUtilsClass)
+                || callbackField == null
+                || XposedHelpers.findMethodExactIfExists(callbackField.getType(), "getVolumeRootView") == null) return false;
+        if (XposedHelpers.findMethodExactIfExists(blurUtilsClass, "setBackgroundBlur",
+                View.class, Float.class, Window.class) == null
+                || XposedHelpers.findMethodExactIfExists(blurUtilsClass, "isBlurDisabled") == null) return false;
+        Method lowEnd = XposedHelpers.findMethodExactIfExists(blurUtilsClass, "isLowEndDevice");
+        if (lowEnd == null) return false;
+        try {
+            if (Boolean.TRUE.equals(lowEnd.invoke(null, new Object[0]))) return false;
+            Window.class.getMethod("setBackgroundBlurRadius", int.class);
+        } catch (Throwable t) {
+            return false;
+        }
+        if (XposedHelpers.findMethodExactIfExists(viewControllerClass, "showH", int.class) == null
+                || XposedHelpers.findMethodExactIfExists(viewControllerClass, "updateExpandedH",
+                boolean.class, boolean.class, boolean.class) == null
+                || XposedHelpers.findMethodExactIfExists(viewControllerClass, "dismissH", int.class) == null
+                || XposedHelpers.findMethodExactIfExists(viewControllerClass, "destroy") == null) return false;
+
+        MethodHook applyHook = new MethodHook() {
             @Override
-            protected void before(final MethodHookParam param) throws Throwable {
-                blurCollapsed = MainModule.mPrefs.getInt("system_volumeblur_collapsed", 0) / 100f;
-                blurExpanded = MainModule.mPrefs.getInt("system_volumeblur_expanded", 0) / 100f;
-                ModuleHelper.observePreferenceChange(new ModuleHelper.PreferenceObserver() {
+            protected void after(MethodHookParam param) {
+                applyVolumePanelBlur(param.getThisObject());
+            }
+        };
+        boolean showHooked = ModuleHelper.findAndHookMethodSilently(viewControllerClass, "showH", int.class, applyHook);
+        boolean expandedHooked = ModuleHelper.findAndHookMethodSilently(viewControllerClass, "updateExpandedH",
+                boolean.class, boolean.class, boolean.class, applyHook);
+        boolean dismissHooked = ModuleHelper.findAndHookMethodSilently(viewControllerClass, "dismissH", int.class,
+                new MethodHook() {
                     @Override
-                    public void onChange(String key) {
-                        try {
-                            if (key.equals("system_volumeblur_collapsed")) blurCollapsed = MainModule.mPrefs.getInt(key, 0) / 100f;
-                            if (key.equals("system_volumeblur_expanded")) blurExpanded = MainModule.mPrefs.getInt(key, 0) / 100f;
-                        } catch (Throwable t) {
-                            XposedHelpers.log(t);
-                        }
+                    protected void after(MethodHookParam param) {
+                        Object showing = ModuleHelper.getObjectFieldSilently(param.getThisObject(), "mShowing");
+                        if (Boolean.FALSE.equals(showing)) restoreVolumePanelBlur(param.getThisObject());
                     }
                 });
+        boolean destroyHooked = ModuleHelper.findAndHookMethodSilently(viewControllerClass, "destroy",
+                new MethodHook() {
+                    @Override
+                    protected void after(MethodHookParam param) {
+                        restoreVolumePanelBlur(param.getThisObject());
+                    }
+                });
+        return showHooked && expandedHooked && dismissHooked && destroyHooked;
+    }
+
+    private static void applyVolumePanelBlur(Object viewController) {
+        if (viewController == null) return;
+        try {
+            if (!volumeBlurConfigured()) {
+                restoreVolumePanelBlur(viewController);
+                return;
             }
-        });
+            Object controller = ModuleHelper.getObjectFieldSilently(viewController, "mVolumePanelDialogController");
+            if (controller == null || controller == ModuleHelper.NOT_EXIST_SYMBOL) return;
+            boolean expanded = Boolean.TRUE.equals(ModuleHelper.getObjectFieldSilently(viewController, "mExpanded"));
+            Float target = VolumeBlur.ratio(expanded,
+                    MainModule.mPrefs.getInt("system_volumeblur_collapsed", 0),
+                    MainModule.mPrefs.getInt("system_volumeblur_expanded", 0));
+            if (target == null) {
+                restoreVolumePanelBlur(viewController);
+                return;
+            }
+            Object windowObject = ModuleHelper.getObjectFieldSilently(controller, "mWindow");
+            Object blurUtils = ModuleHelper.getObjectFieldSilently(controller, "mBlurUtils");
+            if (!(windowObject instanceof Window window) || blurUtils == null
+                    || blurUtils == ModuleHelper.NOT_EXIST_SYMBOL) {
+                restoreVolumePanelBlur(viewController);
+                return;
+            }
+            Object disabled = ModuleHelper.callMethodSilently(blurUtils, "isBlurDisabled");
+            if (!(disabled instanceof Boolean) || (Boolean) disabled) {
+                restoreVolumePanelBlur(viewController);
+                return;
+            }
+            activeVolumeBlurController = new WeakReference<>(viewController);
+            VolumeBlurBinding binding = (VolumeBlurBinding) XposedHelpers.getAdditionalInstanceField(
+                    viewController, "nuwaVolumeBlurBinding");
+            if (binding == null || binding.window != window) {
+                if (binding != null) cancelVolumeBlurAnimator(binding);
+                Drawable originalBackground = window.getDecorView() == null ? null
+                        : window.getDecorView().getBackground();
+                int originalRadius = readBackgroundBlurRadius(window);
+                binding = new VolumeBlurBinding(window, originalBackground, originalRadius,
+                        ratioFromRadius(originalRadius));
+                XposedHelpers.setAdditionalInstanceField(viewController, "nuwaVolumeBlurBinding", binding);
+            }
+            cancelVolumeBlurAnimator(binding);
+            final VolumeBlurBinding state = binding;
+            final Object owner = controller;
+            final Object utils = blurUtils;
+            ValueAnimator animator = ValueAnimator.ofFloat(state.currentRatio, target);
+            animator.setDuration(VOLUME_BLUR_ANIM_MS);
+            animator.addUpdateListener(animation -> {
+                Object value = animation.getAnimatedValue();
+                if (!(value instanceof Float ratio)) return;
+                state.currentRatio = ratio;
+                applyVolumeBlurFrame(owner, utils, state.window, ratio);
+            });
+            state.animator = animator;
+            animator.start();
+        } catch (Throwable t) {
+            XposedHelpers.log("Volume panel blur: " + t.getClass().getSimpleName());
+        }
+    }
+
+    private static void applyVolumeBlurFrame(Object controller, Object blurUtils, Window window, float ratio) {
+        try {
+            View root = null;
+            Object callback = ModuleHelper.getObjectFieldSilently(controller, "mCallback");
+            if (callback != null && callback != ModuleHelper.NOT_EXIST_SYMBOL) {
+                Object rootObject = ModuleHelper.callMethodSilently(callback, "getVolumeRootView");
+                if (rootObject instanceof View view) root = view;
+            }
+            if (root == null) root = window.getDecorView();
+            XposedHelpers.callMethod(blurUtils, "setBackgroundBlur", root, Float.valueOf(ratio), window);
+        } catch (Throwable t) {
+            XposedHelpers.log("Volume panel blur frame: " + t.getClass().getSimpleName());
+        }
+    }
+
+    private static void restoreVolumePanelBlur(Object viewController) {
+        if (viewController == null) return;
+        try {
+            Object stored = XposedHelpers.getAdditionalInstanceField(viewController, "nuwaVolumeBlurBinding");
+            if (stored instanceof VolumeBlurBinding binding) {
+                cancelVolumeBlurAnimator(binding);
+                try {
+                    binding.window.setBackgroundDrawable(binding.originalBackground);
+                } catch (Throwable t) {
+                    XposedHelpers.log("Volume panel blur background restore: " + t.getClass().getSimpleName());
+                }
+                try {
+                    XposedHelpers.callMethod(binding.window, "setBackgroundBlurRadius", binding.originalBlurRadius);
+                } catch (Throwable t) {
+                    XposedHelpers.log("Volume panel blur radius restore: " + t.getClass().getSimpleName());
+                }
+                XposedHelpers.removeAdditionalInstanceField(viewController, "nuwaVolumeBlurBinding");
+            }
+            if (activeVolumeBlurController.get() == viewController) {
+                activeVolumeBlurController = new WeakReference<>(null);
+            }
+        } catch (Throwable t) {
+            XposedHelpers.log("Volume panel blur restore: " + t.getClass().getSimpleName());
+        }
+    }
+
+    private static void cancelVolumeBlurAnimator(VolumeBlurBinding binding) {
+        if (binding != null && binding.animator != null) {
+            binding.animator.cancel();
+            binding.animator = null;
+        }
+    }
+
+    private static int readBackgroundBlurRadius(Window window) {
+        try {
+            Method getter = Window.class.getMethod("getBackgroundBlurRadius");
+            Object value = getter.invoke(window);
+            if (value instanceof Integer radius) return Math.max(0, radius);
+        } catch (Throwable ignore) {}
+        try {
+            Field field = XposedHelpers.findFieldIfExists(window.getClass(), "mBackgroundBlurRadius");
+            if (field != null) return Math.max(0, XposedHelpers.getIntField(window, field.getName()));
+        } catch (Throwable ignore) {}
+        return 0;
+    }
+
+    private static float ratioFromRadius(int radius) {
+        if (radius <= 0) return 0f;
+        if (radius == 1) return 0.001f;
+        return Math.min(1f, Math.max(0f, (radius - 1f) / 99f));
+    }
+
+    private static boolean installLegacyVolumeBlur(ClassLoader classLoader) {
+        Class<?> legacyClass = findClassIfExists("com.android.systemui.miui.volume.MiuiVolumeDialogImpl", classLoader);
+        if (legacyClass == null) return false;
+        Field windowField = XposedHelpers.findFieldIfExists(legacyClass, "mWindow");
+        Field expandedField = XposedHelpers.findFieldIfExists(legacyClass, "mExpanded");
+        if (windowField == null || !Window.class.isAssignableFrom(windowField.getType())
+                || expandedField == null || expandedField.getType() != boolean.class) return false;
+        if (XposedHelpers.findMethodExactIfExists(legacyClass, "updateDialogWindowH", boolean.class) == null
+                || XposedHelpers.findMethodExactIfExists(legacyClass, "showH", int.class) == null
+                || XposedHelpers.findMethodExactIfExists(legacyClass, "initDialog") == null
+                || XposedHelpers.findMethodExactIfExists(legacyClass, "startBlurAnim",
+                float.class, float.class, int.class) == null) return false;
+        MethodHook updateHook = new MethodHook() {
+            @Override
+            protected void after(MethodHookParam param) {
+                applyLegacyVolumeBlur(param.getThisObject());
+            }
+        };
+        boolean first = ModuleHelper.findAndHookMethodSilently(legacyClass, "updateDialogWindowH",
+                boolean.class, updateHook);
+        boolean second = ModuleHelper.findAndHookMethodSilently(legacyClass, "showH", int.class, updateHook);
+        return first && second;
+    }
+
+    private static void applyLegacyVolumeBlur(Object dialog) {
+        if (dialog == null || !volumeBlurConfigured()) return;
+        try {
+            boolean expanded = Boolean.TRUE.equals(ModuleHelper.getObjectFieldSilently(dialog, "mExpanded"));
+            Float target = VolumeBlur.ratio(expanded,
+                    MainModule.mPrefs.getInt("system_volumeblur_collapsed", 0),
+                    MainModule.mPrefs.getInt("system_volumeblur_expanded", 0));
+            if (target == null) return;
+            XposedHelpers.callMethod(dialog, "startBlurAnim", 0f, target, 0);
+        } catch (Throwable t) {
+            XposedHelpers.log("Legacy volume blur: " + t.getClass().getSimpleName());
+        }
     }
 
     public static void initControlCenter(ClassLoader pluginLoader) {
@@ -1892,7 +2166,7 @@ public class SystemUI {
             ModuleHelper.hookAllMethods("com.android.systemui.miui.volume.MiuiVolumeDialogImpl", pluginLoader, "vibrateH", HookerClassHelper.DO_NOTHING);
         }
         if (MainModule.mPrefs.getInt("system_volumeblur_collapsed", 0) > 0 || MainModule.mPrefs.getInt("system_volumeblur_expanded", 0) > 0) {
-            BlurVolumeDialogBackgroundHook(pluginLoader);
+            VolumePanelBlurHook(pluginLoader);
         }
         if (MainModule.mPrefs.getBoolean("system_volumetimer")) {
             VolumeTimerValuesRes(pluginLoader);
@@ -2480,22 +2754,207 @@ public class SystemUI {
         }
     }
 
-    public static void CollpaseCCAfterStopSlideHook(ClassLoader pluginLoader) {
-        Class<?> ControlCenterPluginInstance = findClass("miui.systemui.controlcenter.dagger.ControlCenterPluginInstance", pluginLoader);
-        Method provideQSHost = ModuleHelper.findFirstMethodByName(ControlCenterPluginInstance, "provideQSHost");
-        Class<?> SliderClass = findClass("miui.systemui.controlcenter.panel.main.brightness.BrightnessSliderController", pluginLoader);
-        Field seekBarListener = XposedHelpers.findField(SliderClass, "seekBarListener");
-        MethodHook collpaseHook = new MethodHook() {
+    private static final String BRIGHTNESS_SLIDER_LISTENER =
+            "miui.systemui.controlcenter.panel.main.brightness.BrightnessSliderController$seekBarListener$1";
+    private static final String BRIGHTNESS_PANEL_LISTENER =
+            "miui.systemui.controlcenter.panel.secondary.brightness.BrightnessPanelSliderDelegate$seekBarListener$1";
+    private static final String BRIGHTNESS_PANEL_ALT_LISTENER =
+            "miui.systemui.controlcenter.panel.main.brightness.BrightnessPanelSliderDelegate$seekBarListener$1";
+    private static final String BRIGHTNESS_LEGACY_PANEL_LISTENER =
+            "miui.systemui.controlcenter.panel.main.brightness.BrightnessPanelSliderController$seekBarListener$1";
+    private static final String VOLUME_SLIDER_LISTENER =
+            "miui.systemui.controlcenter.panel.main.volume.VolumeSliderController$seekBarListener$1";
+    private static final String CC_PLUGIN_INSTANCE =
+            "miui.systemui.controlcenter.dagger.ControlCenterPluginInstance";
+    private static final String CC_QSHOST = "com.android.systemui.plugins.miui.qs.MiuiQSHost";
+    private static final Object seekBarSessionLock = new Object();
+    private static final WeakHashMap<SeekBar, CollapseDragState> collapseDragStates = new WeakHashMap<>();
+    private static final WeakHashMap<SeekBar, SeekBarTouchState> seekBarTouchStates = new WeakHashMap<>();
+    private static boolean seekBarTouchHookInstalled;
+
+    private static final class CollapseDragState {
+        boolean tracking;
+        boolean cancelled;
+        boolean consumed;
+    }
+
+    private static final class SeekBarTouchState {
+        final float downX;
+        final float downY;
+        boolean moved;
+
+        SeekBarTouchState(float downX, float downY) {
+            this.downX = downX;
+            this.downY = downY;
+        }
+    }
+
+    private static boolean ensureSeekBarTouchHook(ClassLoader loader) {
+        if (seekBarTouchHookInstalled) return true;
+        synchronized (seekBarSessionLock) {
+            if (seekBarTouchHookInstalled) return true;
+            if (!ModuleHelper.findAndHookMethodSilently("android.widget.AbsSeekBar", loader,
+                    "onTouchEvent", MotionEvent.class, new MethodHook() {
+                        @Override
+                        protected void before(MethodHookParam param) {
+                            if (!(param.getThisObject() instanceof SeekBar seekBar)
+                                    || param.getArgsCount() < 1
+                                    || !(param.getArgs()[0] instanceof MotionEvent event)) return;
+                            int action = event.getActionMasked();
+                            synchronized (seekBarSessionLock) {
+                                if (action == MotionEvent.ACTION_DOWN) {
+                                    seekBarTouchStates.put(seekBar, new SeekBarTouchState(event.getX(), event.getY()));
+                                } else if (action == MotionEvent.ACTION_MOVE) {
+                                    SeekBarTouchState touch = seekBarTouchStates.get(seekBar);
+                                    if (touch != null && !touch.moved) {
+                                        float dx = event.getX() - touch.downX;
+                                        float dy = event.getY() - touch.downY;
+                                        int slop = android.view.ViewConfiguration.get(seekBar.getContext()).getScaledTouchSlop();
+                                        if (dx * dx + dy * dy > (float) slop * slop) touch.moved = true;
+                                    }
+                                } else if (action == MotionEvent.ACTION_CANCEL) {
+                                    CollapseDragState drag = collapseDragStates.get(seekBar);
+                                    if (drag != null) drag.cancelled = true;
+                                    finishBrightnessDragForSeekBar(seekBar);
+                                }
+                            }
+                        }
+                    })) return false;
+            seekBarTouchHookInstalled = true;
+            return true;
+        }
+    }
+
+    private static boolean hookCollapseSliderListener(ClassLoader loader, String className) {
+        Class<?> listenerClass = findClassIfExists(className, loader);
+        if (listenerClass == null) return false;
+        if (XposedHelpers.findMethodExactIfExists(listenerClass, "onStartTrackingTouch", SeekBar.class) == null
+                || XposedHelpers.findMethodExactIfExists(listenerClass, "onProgressChanged",
+                SeekBar.class, int.class, boolean.class) == null
+                || XposedHelpers.findMethodExactIfExists(listenerClass, "onStopTrackingTouch", SeekBar.class) == null) {
+            return false;
+        }
+        MethodHook startHook = new MethodHook() {
             @Override
-            protected void after(MethodHookParam param) throws Throwable {
-                Object mHost = provideQSHost.invoke(null, new Object[] {null});
-                XposedHelpers.callMethod(mHost, "collapsePanels");
+            protected void before(MethodHookParam param) {
+                if (!MainModule.mPrefs.getBoolean("system_cc_collapse_after_clicked")
+                        || param.getArgsCount() < 1 || !(param.getArgs()[0] instanceof SeekBar seekBar)) return;
+                synchronized (seekBarSessionLock) {
+                    CollapseDragState drag = new CollapseDragState();
+                    drag.tracking = true;
+                    collapseDragStates.put(seekBar, drag);
+                }
             }
         };
-        ModuleHelper.hookAllMethods(seekBarListener.getType(), "onStopTrackingTouch", collpaseHook);
-        SliderClass = findClass("miui.systemui.controlcenter.panel.main.volume.VolumeSliderController", pluginLoader);
-        seekBarListener = XposedHelpers.findField(SliderClass, "seekBarListener");
-        ModuleHelper.hookAllMethods(seekBarListener.getType(), "onStopTrackingTouch", collpaseHook);
+        MethodHook progressHook = new MethodHook() {
+            @Override
+            protected void before(MethodHookParam param) {
+                if (!MainModule.mPrefs.getBoolean("system_cc_collapse_after_clicked")
+                        || param.getArgsCount() < 3 || !(param.getArgs()[0] instanceof SeekBar seekBar)
+                        || !Boolean.TRUE.equals(param.getArgs()[2])) return;
+                synchronized (seekBarSessionLock) {
+                    CollapseDragState drag = collapseDragStates.get(seekBar);
+                    if (drag == null) {
+                        drag = new CollapseDragState();
+                        collapseDragStates.put(seekBar, drag);
+                    }
+                    drag.tracking = true;
+                }
+            }
+        };
+        MethodHook stopHook = new MethodHook() {
+            @Override
+            protected void after(MethodHookParam param) {
+                if (param.getArgsCount() < 1 || !(param.getArgs()[0] instanceof SeekBar seekBar)) return;
+                finishBrightnessDragForSeekBar(seekBar);
+                if (!MainModule.mPrefs.getBoolean("system_cc_collapse_after_clicked")) {
+                    synchronized (seekBarSessionLock) {
+                        collapseDragStates.remove(seekBar);
+                        seekBarTouchStates.remove(seekBar);
+                    }
+                    return;
+                }
+                CollapseDragState drag;
+                boolean dragged;
+                synchronized (seekBarSessionLock) {
+                    drag = collapseDragStates.remove(seekBar);
+                    SeekBarTouchState touch = seekBarTouchStates.remove(seekBar);
+                    dragged = !seekBarTouchHookInstalled || (touch != null && touch.moved);
+                }
+                if (drag == null || !CollapseRule.stop(drag.tracking && dragged,
+                        drag.cancelled, drag.consumed)) return;
+                Object host = resolveQSHost(loader);
+                if (host == null) return;
+                try {
+                    XposedHelpers.callMethod(host, "collapsePanels");
+                    drag.consumed = true;
+                } catch (Throwable t) {
+                    XposedHelpers.log("Control center collapse: " + t.getClass().getSimpleName());
+                }
+            }
+        };
+        boolean start = ModuleHelper.findAndHookMethodSilently(listenerClass, "onStartTrackingTouch",
+                SeekBar.class, startHook);
+        boolean progress = ModuleHelper.findAndHookMethodSilently(listenerClass, "onProgressChanged",
+                SeekBar.class, int.class, boolean.class, progressHook);
+        boolean stop = ModuleHelper.findAndHookMethodSilently(listenerClass, "onStopTrackingTouch",
+                SeekBar.class, stopHook);
+        return start && progress && stop;
+    }
+
+    private static Object resolveQSHost(ClassLoader loader) {
+        Class<?> instanceClass = findClassIfExists(CC_PLUGIN_INSTANCE, loader);
+        if (instanceClass == null) return null;
+        Method provider = XposedHelpers.findMethodExactIfExists(instanceClass, "provideQSHost");
+        if (provider == null) {
+            Method legacy = null;
+            for (Method candidate : instanceClass.getDeclaredMethods()) {
+                if (!"provideQSHost".equals(candidate.getName())
+                        || !Modifier.isStatic(candidate.getModifiers())
+                        || candidate.getParameterCount() != 1) continue;
+                Class<?> parameter = candidate.getParameterTypes()[0];
+                if (parameter != instanceClass && parameter != Object.class) continue;
+                if (legacy != null) return null;
+                legacy = candidate;
+            }
+            if (legacy == null) return null;
+            try {
+                legacy.setAccessible(true);
+                return validQSHost(legacy.invoke(null, new Object[] {null}), loader);
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+        if (provider.getParameterCount() != 0) return null;
+        try {
+            Object receiver = null;
+            if (!Modifier.isStatic(provider.getModifiers())) {
+                receiver = ModuleHelper.getDepInstance(loader, instanceClass.getName());
+                if (!instanceClass.isInstance(receiver)) return null;
+            }
+            return validQSHost(provider.invoke(receiver), loader);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static Object validQSHost(Object host, ClassLoader loader) {
+        if (host == null) return null;
+        Class<?> hostClass = findClassIfExists(CC_QSHOST, loader);
+        return hostClass == null || hostClass.isInstance(host) ? host : null;
+    }
+
+    public static void CollpaseCCAfterStopSlideHook(ClassLoader pluginLoader) {
+        installPanelFeature(pluginLoader, "collapse-slide", () -> {
+            ensureSeekBarTouchHook(pluginLoader);
+            boolean hooked = hookCollapseSliderListener(pluginLoader, BRIGHTNESS_SLIDER_LISTENER);
+            boolean secondary = hookCollapseSliderListener(pluginLoader, BRIGHTNESS_PANEL_LISTENER);
+            if (!secondary) secondary = hookCollapseSliderListener(pluginLoader, BRIGHTNESS_PANEL_ALT_LISTENER);
+            if (!secondary) secondary = hookCollapseSliderListener(pluginLoader, BRIGHTNESS_LEGACY_PANEL_LISTENER);
+            hooked |= secondary;
+            hooked |= hookCollapseSliderListener(pluginLoader, VOLUME_SLIDER_LISTENER);
+            if (!hooked) throw new IllegalStateException("no slider listeners matched");
+        });
     }
 
     public static void VolumeTimerValuesRes(ClassLoader pluginLoader) {
@@ -3609,50 +4068,195 @@ public class SystemUI {
         }
     }
 
-    static void CCSliderBrightnessPctHook(ClassLoader pluginLoader) {
-        MethodHook startTrackHook = new MethodHook() {
+    private static final Object brightnessReadoutLock = new Object();
+    private static final WeakHashMap<SeekBar, Long> brightnessDragTokens = new WeakHashMap<>();
+    private static long nextBrightnessReadoutToken = 1L;
+    private static BrightnessReadout brightnessReadout;
+
+    private static final class BrightnessReadout {
+        final long token;
+        final TextView view;
+
+        BrightnessReadout(long token, TextView view) {
+            this.token = token;
+            this.view = view;
+        }
+    }
+
+    private static BrightnessReadout startBrightnessReadout(SeekBar seekBar) {
+        synchronized (brightnessReadoutLock) {
+            View rootObject = seekBar.getRootView();
+            if (!(rootObject instanceof FrameLayout root) || !root.isAttachedToWindow()) return null;
+            removeBrightnessReadoutLocked(brightnessReadout);
+            brightnessDragTokens.clear();
+            Context context = root.getContext();
+            Resources res = context.getResources();
+            float density = res.getDisplayMetrics().density;
+            TextView text = new TextView(context);
+            text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 40);
+            text.setGravity(Gravity.CENTER);
+            int topDp = Math.max(0, Math.min(50, MainModule.mPrefs.getInt("system_showpct_top", 26)));
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = Math.round(topDp * density);
+            lp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
+            text.setPadding(Math.round(20 * density), Math.round(10 * density),
+                    Math.round(18 * density), Math.round(12 * density));
+            text.setLayoutParams(lp);
+            try {
+                Resources modRes = ModuleHelper.getModuleRes(context);
+                text.setTextColor(modRes.getColor(R.color.color_on_surface_variant, context.getTheme()));
+                text.setBackground(ResourcesCompat.getDrawable(modRes, R.drawable.input_background, context.getTheme()));
+            } catch (Throwable err) {
+                XposedHelpers.log(err);
+            }
+            long token = nextBrightnessReadoutToken++;
+            if (token <= 0) {
+                nextBrightnessReadoutToken = 1L;
+                token = nextBrightnessReadoutToken++;
+            }
+            BrightnessReadout readout = new BrightnessReadout(token, text);
+            text.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                @Override
+                public void onViewAttachedToWindow(View view) {}
+
+                @Override
+                public void onViewDetachedFromWindow(View view) {
+                    synchronized (brightnessReadoutLock) {
+                        if (brightnessReadout != null && brightnessReadout.view == view) {
+                            brightnessReadout = null;
+                        }
+                    }
+                    view.removeOnAttachStateChangeListener(this);
+                }
+            });
+            Integer initial = SliderReadout.percent(seekBar.getProgress(), seekBar.getMax());
+            text.setText(initial == null ? "" : initial + "%");
+            root.addView(text);
+            brightnessReadout = readout;
+            brightnessDragTokens.put(seekBar, token);
+            return readout;
+        }
+    }
+
+    private static void removeBrightnessReadoutLocked(BrightnessReadout readout) {
+        if (readout == null) return;
+        if (brightnessReadout == readout) brightnessReadout = null;
+        if (readout.view.getParent() instanceof ViewGroup parent) parent.removeView(readout.view);
+    }
+
+    private static void finishBrightnessDragForSeekBar(SeekBar seekBar) {
+        if (seekBar == null) return;
+        Long event;
+        synchronized (brightnessReadoutLock) {
+            event = brightnessDragTokens.remove(seekBar);
+        }
+        if (event != null) finishBrightnessReadout(event);
+    }
+
+    private static void finishBrightnessReadout(long event) {
+        synchronized (brightnessReadoutLock) {
+            BrightnessReadout current = brightnessReadout;
+            if (current == null || !SliderReadout.owns(current.token, event)) return;
+            removeBrightnessReadoutLocked(current);
+        }
+    }
+
+    private static boolean hookBrightnessSliderListener(ClassLoader loader, String className) {
+        Class<?> listenerClass = findClassIfExists(className, loader);
+        if (listenerClass == null) return false;
+        if (XposedHelpers.findMethodExactIfExists(listenerClass, "onStartTrackingTouch", SeekBar.class) == null
+                || XposedHelpers.findMethodExactIfExists(listenerClass, "onStopTrackingTouch", SeekBar.class) == null) {
+            return false;
+        }
+        MethodHook startHook = new MethodHook() {
             @Override
-            protected void before(MethodHookParam param) throws Throwable {
-                ClassLoader pluginClassLoader = param.getThisObject().getClass().getClassLoader();
-                Class<?> PluginComponentFactoryClass = findClass("miui.systemui.dagger.PluginComponentFactory", pluginClassLoader);
-                Object pluginComponentFactory = XposedHelpers.callStaticMethod(PluginComponentFactoryClass, "getInstance");
-                Object pluginComponent = XposedHelpers.callMethod(pluginComponentFactory, "getPluginComponent");
-                Object controlCenterWindowViewCreatorProvider = XposedHelpers.getObjectField(pluginComponent, "controlCenterWindowViewCreatorProvider");
-                Object controlCenterWindowViewCreator = XposedHelpers.callMethod(controlCenterWindowViewCreatorProvider, "get");
-                ViewGroup windowView = (ViewGroup) XposedHelpers.getObjectField(controlCenterWindowViewCreator, "windowView");
-                initPct(windowView, 2);
-                mPct.setVisibility(View.VISIBLE);
+            protected void before(MethodHookParam param) {
+                if (!MainModule.mPrefs.getBoolean("system_showpct")
+                        || param.getArgsCount() < 1 || !(param.getArgs()[0] instanceof SeekBar seekBar)) return;
+                try {
+                    startBrightnessReadout(seekBar);
+                } catch (Throwable t) {
+                    XposedHelpers.log("Brightness readout start: " + t.getClass().getSimpleName());
+                }
             }
         };
-        ModuleHelper.findAndHookMethod("miui.systemui.controlcenter.panel.main.brightness.BrightnessSliderController$seekBarListener$1", pluginLoader, "onStartTrackingTouch", SeekBar.class, startTrackHook);
-        ModuleHelper.findAndHookMethod("miui.systemui.controlcenter.panel.main.brightness.BrightnessPanelSliderController$seekBarListener$1", pluginLoader, "onStartTrackingTouch", SeekBar.class, startTrackHook);
+        MethodHook stopHook = new MethodHook() {
+            @Override
+            protected void after(MethodHookParam param) {
+                if (param.getArgsCount() < 1 || !(param.getArgs()[0] instanceof SeekBar seekBar)) return;
+                finishBrightnessDragForSeekBar(seekBar);
+            }
+        };
+        boolean start = ModuleHelper.findAndHookMethodSilently(listenerClass, "onStartTrackingTouch",
+                SeekBar.class, startHook);
+        boolean stop = ModuleHelper.findAndHookMethodSilently(listenerClass, "onStopTrackingTouch",
+                SeekBar.class, stopHook);
+        return start && stop;
+    }
 
+    static void CCSliderBrightnessPctHook(ClassLoader pluginLoader) {
+        installPanelFeature(pluginLoader, "brightness-pct-slider", () -> {
+            ensureSeekBarTouchHook(pluginLoader);
+            boolean primary = hookBrightnessSliderListener(pluginLoader, BRIGHTNESS_SLIDER_LISTENER);
+            boolean secondary = hookBrightnessSliderListener(pluginLoader, BRIGHTNESS_PANEL_LISTENER);
+            if (!secondary) secondary = hookBrightnessSliderListener(pluginLoader, BRIGHTNESS_PANEL_ALT_LISTENER);
+            if (!secondary) secondary = hookBrightnessSliderListener(pluginLoader, BRIGHTNESS_LEGACY_PANEL_LISTENER);
+            if (!primary && !secondary) throw new IllegalStateException("no brightness slider listeners matched");
+        });
     }
 
     public static void BrightnessPctHook(PackageReadyParam lpparam) {
-        ModuleHelper.hookAllMethods("com.android.systemui.controlcenter.policy.MiuiBrightnessController", lpparam.getClassLoader(), "onStop", new MethodHook() {
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                removePct(mPct);
+        ClassLoader loader = lpparam.getClassLoader();
+        installPanelFeature(loader, "brightness-pct-controller", () -> {
+            if (!hookBrightnessController(loader)) {
+                throw new IllegalStateException("MiuiBrightnessController.onChanged unavailable");
             }
         });
+    }
 
-        final Class<?> BrightnessUtils = findClassIfExists("com.android.systemui.controlcenter.policy.BrightnessUtils", lpparam.getClassLoader());
-        ModuleHelper.hookAllMethods("com.android.systemui.controlcenter.policy.MiuiBrightnessController", lpparam.getClassLoader(), "onChanged", new MethodHook() {
+    private static boolean hookBrightnessController(ClassLoader loader) {
+        Class<?> controllerClass = findClassIfExists(
+                "com.android.systemui.controlcenter.policy.MiuiBrightnessController", loader);
+        Class<?> utilsClass = findClassIfExists(
+                "com.android.systemui.controlcenter.policy.BrightnessUtils", loader);
+        if (controllerClass == null || utilsClass == null) return false;
+        Object maxObject = ModuleHelper.getStaticObjectFieldSilently(utilsClass, "GAMMA_SPACE_MAX");
+        if (!(maxObject instanceof Integer maxGamma) || maxGamma <= 0) return false;
+        boolean changed = ModuleHelper.hookAllMethodsSilently(controllerClass, "onChanged", new MethodHook() {
             @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                int pctTag = 0;
-                if (mPct != null && mPct.getTag() != null) {
-                    pctTag = (int) mPct.getTag();
+            protected void after(MethodHookParam param) {
+                if (!MainModule.mPrefs.getBoolean("system_showpct")) return;
+                Object[] args = param.getArgs();
+                if (args.length != 5 || !(args[1] instanceof Boolean) || !(args[2] instanceof Boolean)
+                        || !(args[3] instanceof Integer gamma) || !(args[4] instanceof Boolean)) return;
+                if (param.getMember() instanceof Method method) {
+                    Class<?>[] types = method.getParameterTypes();
+                    if (types.length != 5 || (types[3] != int.class && types[3] != Integer.class)) return;
                 }
-                if (pctTag == 0 || mPct == null) return;
-                int currentLevel = (int)param.getArgs()[3];
-                if (BrightnessUtils != null) {
-                    int maxLevel = (int) XposedHelpers.getStaticObjectField(BrightnessUtils, "GAMMA_SPACE_MAX");
-                    mPct.setText(((currentLevel * 100) / maxLevel) + "%");
+                Integer percent = SliderReadout.percent(gamma, maxGamma);
+                if (percent == null) return;
+                BrightnessReadout current;
+                synchronized (brightnessReadoutLock) {
+                    current = brightnessReadout;
                 }
+                if (current == null) return;
+                current.view.setText(percent + "%");
+                current.view.setVisibility(View.VISIBLE);
             }
         });
+        if (!changed) return false;
+        ModuleHelper.findAndHookMethodSilently(controllerClass, "onStop", int.class, new MethodHook() {
+            @Override
+            protected void after(MethodHookParam param) {
+                BrightnessReadout current;
+                synchronized (brightnessReadoutLock) {
+                    current = brightnessReadout;
+                }
+                if (current != null) finishBrightnessReadout(current.token);
+            }
+        });
+        return true;
     }
     public static void ShowVolumePctHook(ClassLoader pluginLoader) {
         Class<?> panelController = findClassIfExists("com.android.systemui.miui.volume.VolumePanelViewController", pluginLoader);
@@ -3938,19 +4542,27 @@ public class SystemUI {
     }
 
     public static void CollapseCCAfterClickHook(PackageReadyParam lpparam) {
-        ModuleHelper.hookAllMethods("com.android.systemui.qs.tileimpl.QSTileImpl", lpparam.getClassLoader(), "click", new MethodHook() {
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                Object mState = XposedHelpers.callMethod(param.getThisObject(), "getState");
-                int state = XposedHelpers.getIntField(mState, "state");
-                if (state != 0) {
-                    String tileSpec = (String) XposedHelpers.callMethod(param.getThisObject(), "getTileSpec");
-                    if (!"edit".equals(tileSpec)) {
-                        Object mHost = XposedHelpers.getObjectField(param.getThisObject(), "mHost");
-                        XposedHelpers.callMethod(mHost, "collapsePanels");
-                    }
-                }
-            }
+        ClassLoader loader = lpparam.getClassLoader();
+        installPanelFeature(loader, "collapse-tile", () -> {
+            boolean hooked = ModuleHelper.hookAllMethodsSilently("com.android.systemui.qs.tileimpl.QSTileImpl",
+                    loader, "click", new MethodHook() {
+                        @Override
+                        protected void after(final MethodHookParam param) {
+                            if (!MainModule.mPrefs.getBoolean("system_cc_collapse_after_clicked")) return;
+                            try {
+                                Object tileState = XposedHelpers.callMethod(param.getThisObject(), "getState");
+                                int state = tileState == null ? 0 : XposedHelpers.getIntField(tileState, "state");
+                                Object spec = XposedHelpers.callMethod(param.getThisObject(), "getTileSpec");
+                                String tileSpec = spec instanceof String text ? text : null;
+                                if (!CollapseRule.tile(state, tileSpec)) return;
+                                Object host = XposedHelpers.getObjectField(param.getThisObject(), "mHost");
+                                if (host != null) XposedHelpers.callMethod(host, "collapsePanels");
+                            } catch (Throwable t) {
+                                XposedHelpers.log("Control center tile collapse: " + t.getClass().getSimpleName());
+                            }
+                        }
+                    });
+            if (!hooked) throw new IllegalStateException("QSTileImpl.click unavailable");
         });
     }
 
