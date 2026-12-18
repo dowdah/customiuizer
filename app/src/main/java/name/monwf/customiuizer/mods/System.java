@@ -66,6 +66,7 @@ import android.text.TextUtils;
 import android.text.format.DateFormat;
 import android.text.format.DateUtils;
 import android.util.ArrayMap;
+import android.util.AttributeSet;
 import android.util.Pair;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -129,6 +130,7 @@ import name.monwf.customiuizer.R;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper;
 import name.monwf.customiuizer.mods.utils.AlarmIconTiming;
 import name.monwf.customiuizer.mods.utils.ChannelTarget;
+import name.monwf.customiuizer.mods.utils.ControlCenterClock;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHook;
 import name.monwf.customiuizer.mods.utils.ModuleHelper;
 import name.monwf.customiuizer.mods.utils.PanelClock;
@@ -1023,6 +1025,95 @@ public class System {
         }
     }
 
+    private static void positionControlCenterClock(TextView clock, ViewGroup header, View dateView, View carrierView) {
+        if (clock.getParent() != header || header.getWidth() <= 0 || clock.getWidth() <= 0) return;
+        boolean centered = MainModule.mPrefs.getBoolean("system_cc_clock_centeralign");
+        boolean carrierVisible = carrierView != null && carrierView.getVisibility() == View.VISIBLE
+                && carrierView.getHeight() > 0;
+        boolean dateAvailable = dateView.getVisibility() == View.VISIBLE && dateView.getHeight() > 0;
+        int anchorBottom;
+        if (centered && carrierVisible) {
+            // Centered clock shares the carrier's horizontal range, so stay above it.
+            anchorBottom = Math.round(carrierView.getY());
+        } else if (dateAvailable) {
+            anchorBottom = Math.round(dateView.getY());
+        } else {
+            anchorBottom = header.getHeight() - header.getPaddingBottom();
+        }
+        float density = header.getResources().getDisplayMetrics().density;
+        int verticalOffset = MainModule.mPrefs.getInt("system_cc_clock_verticaloffset", ControlCenterClock.DEFAULT_VERTICAL_OFFSET);
+        int top = ControlCenterClock.top(anchorBottom, clock.getHeight(), verticalOffset, density);
+        int startX = dateAvailable ? Math.round(dateView.getX()) : header.getPaddingLeft();
+        int left = ControlCenterClock.x(centered, header.getWidth(), clock.getWidth(), startX);
+        clock.setX(left);
+        clock.setY(top);
+    }
+
+    private static void attachControlCenterHeaderClock(Object controller, ClassLoader loader) {
+        try {
+            if (!ControlCenterClock.needsHeaderClock(MainModule.mPrefs.getBoolean("system_cc_clocktweak"))) return;
+            Object headerObject = XposedHelpers.getObjectField(controller, "mView");
+            if (!(headerObject instanceof ViewGroup header)) return;
+            if (Boolean.TRUE.equals(ModuleHelper.getViewInfo(header, "ccClockAttached"))) return;
+            Object dateObject = XposedHelpers.getObjectField(controller, "dateView");
+            if (!(dateObject instanceof View dateView)) return;
+            Object carrierObject = ModuleHelper.getObjectFieldSilently(controller, "carrierLayout");
+            final View carrierView = carrierObject instanceof View ? (View) carrierObject : null;
+
+            Class<?> clockClass = XposedHelpers.findClassIfExists("com.android.systemui.statusbar.views.MiuiClock", loader);
+            if (clockClass == null) return;
+            Context context = header.getContext();
+            Object clockObject = clockClass.getConstructor(Context.class, AttributeSet.class)
+                    .newInstance(context, (AttributeSet)null);
+            if (!(clockObject instanceof TextView clock)) return;
+            clock.setId(View.generateViewId());
+            ModuleHelper.setViewInfo(clock, "clockName", "ccClock");
+            if (getCCShowSeconds()) {
+                ModuleHelper.setViewInfo(clock, "showSeconds", true);
+            }
+            clock.setIncludeFontPadding(false);
+            clock.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            String customFormat = MainModule.mPrefs.getString("system_cc_clock_customformat", "");
+            boolean dualRows = customFormat.contains("\n");
+            clock.setSingleLine(!dualRows);
+            if (dualRows) {
+                clock.setMaxLines(2);
+                clock.setLineSpacing(0, 0.85f);
+            }
+            Resources res = context.getResources();
+            float density = res.getDisplayMetrics().density;
+            int storedFontSize = MainModule.mPrefs.getInt("system_cc_clock_fontsize", ControlCenterClock.DEFAULT_FONT_SIZE);
+            int nativeSizeId = res.getIdentifier("shade_header_notification_clock_text_size", "dimen", "com.android.systemui");
+            float nativePx = nativeSizeId != 0 ? res.getDimensionPixelSize(nativeSizeId) : 48f * density;
+            float textPx = ControlCenterClock.fontSizePx(storedFontSize, nativePx, density);
+            clock.setTextSize(TypedValue.COMPLEX_UNIT_PX, textPx);
+            if (MainModule.mPrefs.getBoolean("system_qs_force_systemfonts")) {
+                clock.setTypeface(Typeface.DEFAULT);
+            } else {
+                clock.setTypeface(Typeface.create("mipro-normal", Typeface.NORMAL));
+            }
+            int colorId = res.getIdentifier("qs_control_header_clock_color", "color", "com.android.systemui");
+            try {
+                clock.setTextColor(colorId != 0 ? res.getColor(colorId, context.getTheme()) : Color.WHITE);
+            } catch (Throwable t) {
+                clock.setTextColor(Color.WHITE);
+            }
+            header.addView(clock, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            View.OnLayoutChangeListener positionListener = (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
+                    positionControlCenterClock(clock, header, dateView, carrierView);
+            header.addOnLayoutChangeListener(positionListener);
+            clock.addOnLayoutChangeListener(positionListener);
+            dateView.addOnLayoutChangeListener(positionListener);
+            if (carrierView != null) carrierView.addOnLayoutChangeListener(positionListener);
+            ModuleHelper.setViewInfo(header, "ccClockAttached", true);
+            XposedHelpers.log("Nuwa control center header clock attached");
+        } catch (Throwable t) {
+            XposedHelpers.log("CC clock view attach failed: " + t.getClass().getSimpleName());
+            XposedHelpers.log(t);
+        }
+    }
+
     public static void CCClockTweakHook(PackageReadyParam lpparam) {
         int ccClockSize = MainModule.mPrefs.getInt("system_cc_clock_fontsize", 9);
         if (ccClockSize > 9) {
@@ -1048,6 +1139,17 @@ public class System {
         Method updateResourcesMethod = ModuleHelper.findFirstMethodByName(NotificationHeaderViewClass, "updateResources");
         if (updateResourcesMethod != null) {
             ModuleHelper.hookMethod(updateResourcesMethod, ccClockHook);
+        }
+        final ClassLoader loader = lpparam.getClassLoader();
+        if (MainModule.mPrefs.getBoolean("system_cc_clocktweak")) {
+            ModuleHelper.hookAllConstructors(
+                    "com.android.systemui.controlcenter.shade.ControlCenterHeaderController", loader,
+                    new MethodHook() {
+                        @Override
+                        protected void after(final MethodHookParam param) {
+                            attachControlCenterHeaderClock(param.getThisObject(), loader);
+                        }
+                    });
         }
     }
     public static void CCClockCenterAlignHook(PackageReadyParam lpparam) {
