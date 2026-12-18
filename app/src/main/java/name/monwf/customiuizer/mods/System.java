@@ -131,8 +131,10 @@ import name.monwf.customiuizer.mods.utils.AlarmIconTiming;
 import name.monwf.customiuizer.mods.utils.ChannelTarget;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHook;
 import name.monwf.customiuizer.mods.utils.ModuleHelper;
+import name.monwf.customiuizer.mods.utils.PanelClock;
 import name.monwf.customiuizer.mods.utils.ResourceConstants;
 import name.monwf.customiuizer.mods.utils.ResourceHooks;
+import name.monwf.customiuizer.mods.utils.TileAction;
 import name.monwf.customiuizer.mods.utils.WeatherDataController;
 import name.monwf.customiuizer.mods.utils.XposedHelpers;
 import name.monwf.customiuizer.utils.AudioVisualizer;
@@ -900,19 +902,10 @@ public class System {
                 Object mMiuiStatusBarClockController = XposedHelpers.getObjectField(clock, "mMiuiStatusBarClockController");
                 Object mCalendar = XposedHelpers.getObjectField(mMiuiStatusBarClockController, "mCalendar");
                 String timeFmt = null;
-                if ("ccClock".equals(clockName)) {
-                    if (ccClockTweak) {
-                        String customFormat = MainModule.mPrefs.getString("system_cc_clock_customformat", "");
-                        if (customFormat.length() > 0) {
-                            timeFmt = customFormat;
-                        }
-                    }
-                }
-                else if ("ccDate".equals(clockName)) {
-                    String ccDateFormat = MainModule.mPrefs.getString("system_cc_dateformat", "");
-                    if (ccDateFormat.length() > 0) {
-                        timeFmt = ccDateFormat;
-                    }
+                if ("ccClock".equals(clockName) || "ccDate".equals(clockName)) {
+                    String ccTimeFormat = MainModule.mPrefs.getString("system_cc_clock_customformat", "");
+                    String ccDateFormat = hideDateView ? "" : MainModule.mPrefs.getString("system_cc_dateformat", "");
+                    timeFmt = PanelClock.pattern(clockName, ccClockTweak, ccTimeFormat, ccDateFormat);
                 }
                 else if ("drawerDate".equals(clockName)) {
                     String drawerDateFormat = MainModule.mPrefs.getString("system_drawer_dateformat", "");
@@ -959,10 +952,17 @@ public class System {
                         String weatherInfo = WeatherDataController.weatherInfo;
                         timeFmt = timeFmt.replace("tq", weatherInfo);
                     }
-                    StringBuilder formatSb = new StringBuilder(timeFmt);
-                    StringBuilder textSb = new StringBuilder();
-                    XposedHelpers.callMethod(mCalendar, "format", mContext, textSb, formatSb);
-                    clock.setText(textSb.toString());
+                    String formatted;
+                    try {
+                        StringBuilder formatSb = new StringBuilder(timeFmt);
+                        StringBuilder textSb = new StringBuilder();
+                        XposedHelpers.callMethod(mCalendar, "format", mContext, textSb, formatSb);
+                        formatted = textSb.toString();
+                    } catch (Throwable t) {
+                        XposedHelpers.log("Clock format fallback: " + t.getClass().getSimpleName());
+                        return;
+                    }
+                    clock.setText(formatted);
                     param.returnAndSkip(null);
                 }
             }
@@ -1037,10 +1037,7 @@ public class System {
                 if (ccClockTweak) {
                     int defaultVerticalOffset = 10;
                     int verticalOffset = MainModule.mPrefs.getInt("system_cc_clock_verticaloffset", defaultVerticalOffset);
-                    if (verticalOffset != defaultVerticalOffset) {
-                        float marginTop = Helpers.dp2px(verticalOffset - defaultVerticalOffset);
-                        clock.setTranslationY(marginTop);
-                    }
+                    clock.setTranslationY(Helpers.dp2px(verticalOffset - defaultVerticalOffset));
                 }
                 if (useSystemFonts) {
                     clock.setTypeface(Typeface.DEFAULT);
@@ -1443,16 +1440,23 @@ public class System {
         ModuleHelper.hookAllMethods("com.android.systemui.qs.tileimpl.QSTileImpl", lpparam.getClassLoader(), "click", new MethodHook() {
             @Override
             protected void after(final MethodHookParam param) throws Throwable {
-                Object mState = XposedHelpers.callMethod(param.getThisObject(), "getState");
-                int state = XposedHelpers.getIntField(mState, "state");
-                if (state != 0) {
-                    Context mContext = (Context)XposedHelpers.getObjectField(param.getThisObject(), "mContext");
+                try {
+                    Object mState = XposedHelpers.callMethod(param.getThisObject(), "getState");
+                    int state = mState == null ? 0 : XposedHelpers.getIntField(mState, "state");
+                    Context mContext = (Context) XposedHelpers.getObjectField(param.getThisObject(), "mContext");
+                    if (mContext == null) return;
                     boolean ignoreSystem = MainModule.mPrefs.getBoolean("system_qshaptics_ignore");
-                    int opt = MainModule.mPrefs.getStringAsInt("system_qshaptics", 1);
-                    if (opt == 2)
+                    int mode = MainModule.mPrefs.getStringAsInt("system_qshaptics", 1);
+                    boolean systemOn = Settings.System.getInt(mContext.getContentResolver(),
+                            "haptic_feedback_enabled", 1) != 0;
+                    int action = TileAction.haptic(mode, state, systemOn, ignoreSystem);
+                    if (action == 2) {
                         Helpers.performLightVibration(mContext, ignoreSystem);
-                    else if (opt == 3)
+                    } else if (action == 3) {
                         Helpers.performStrongVibration(mContext, ignoreSystem);
+                    }
+                } catch (Throwable t) {
+                    XposedHelpers.log("Quick tile haptic: " + t.getClass().getSimpleName());
                 }
             }
         });
@@ -3333,9 +3337,51 @@ public class System {
 
     private static String freeformCallingPackage = "SkipCheck";
 
-    private static String nextFreeformPackage = ModuleHelper.NOT_EXIST_SYMBOL;
+    private static final Object freeformRequestLock = new Object();
+    private static FreeformRequest pendingFreeformRequest;
 
-    private static boolean shouldOpenInFreeForm(Intent intent, String callingPackage) {
+    private static final class FreeformRequest {
+        final String packageName;
+        final String componentName;
+        final int userId;
+        final long expiresAt;
+
+        FreeformRequest(String packageName, String componentName, int userId, long expiresAt) {
+            this.packageName = packageName;
+            this.componentName = componentName;
+            this.userId = userId;
+            this.expiresAt = expiresAt;
+        }
+
+        boolean matches(Intent intent, int launchUser) {
+            if (intent == null || intent.getComponent() == null || packageName == null) return false;
+            if (userId >= 0 && launchUser >= 0 && userId != launchUser) return false;
+            if (!packageName.equals(intent.getComponent().getPackageName())) return false;
+            return componentName == null || componentName.equals(intent.getComponent().flattenToString());
+        }
+    }
+
+    private static boolean consumeFreeformRequest(Intent intent, String callingPackage, int launchUser) {
+        synchronized (freeformRequestLock) {
+            FreeformRequest request = pendingFreeformRequest;
+            if (request == null) return false;
+            if (android.os.SystemClock.uptimeMillis() > request.expiresAt) {
+                pendingFreeformRequest = null;
+                return false;
+            }
+            if (request.componentName != null) {
+                if (!"com.android.systemui".equals(callingPackage)) return false;
+                if (request.userId >= 0 && launchUser >= 0 && request.userId != launchUser) return false;
+                pendingFreeformRequest = null;
+                return request.matches(intent, launchUser);
+            }
+            if (!request.matches(intent, launchUser)) return false;
+            pendingFreeformRequest = null;
+            return true;
+        }
+    }
+
+    private static boolean shouldOpenInFreeForm(Intent intent, String callingPackage, int launchUser) {
         if (intent == null || intent.getComponent() == null) return false;
         final List<String> fwBlackList = new ArrayList<String>();
         fwBlackList.add("com.miui.home");
@@ -3343,14 +3389,14 @@ public class System {
         fwBlackList.add("com.android.systemui");
         String pkgName = intent.getComponent().getPackageName();
         if (fwBlackList.contains(pkgName)) return false;
-        boolean openInFw = false;
+        boolean openInFw = consumeFreeformRequest(intent, callingPackage, launchUser);
         final boolean openFwWhenShare = MainModule.mPrefs.getBoolean("system_fw_forcein_actionsend");
         String compClassName = intent.getComponent().getClassName();
         if (openFwWhenShare) {
             boolean whitelist = MainModule.mPrefs.getBoolean("system_fw_forcein_actionsend_in_whitelist");
             boolean appInList = MainModule.mPrefs.getStringSet("system_fw_forcein_actionsend_apps").contains(pkgName);
             if (whitelist ^ appInList) {
-                return false;
+                return openInFw;
             }
             if ("com.miui.packageinstaller".equals(pkgName) && compClassName.contains("InstallPrepareAlertActivity")) {
                 return true;
@@ -3373,17 +3419,6 @@ public class System {
                 openInFw = true;
             }
         }
-        boolean openSettingFromSystemUI = MainModule.mPrefs.getBoolean("system_cc_freeform_when_longclick");
-        if (openSettingFromSystemUI && "com.android.systemui".equals(callingPackage)
-            && ("com.android.settings".equals(pkgName)
-                || ("com.android.phone".equals(pkgName) && compClassName.contains(".settings.MobileNetworkSettings"))
-            )
-        ) {
-            openInFw = true;
-        }
-        if (!openInFw) {
-            openInFw = pkgName.equals(nextFreeformPackage);
-        }
         return openInFw;
     }
 
@@ -3401,7 +3436,16 @@ public class System {
                         if (action == null) return;
 
                         if (action.equals(ACTION_PREFIX + "SetFreeFormPackage")) {
-                            nextFreeformPackage = intent.getStringExtra("package");
+                            String pkgName = intent.getStringExtra("package");
+                            if (pkgName == null || pkgName.isEmpty()) return;
+                            String component = intent.getStringExtra("component");
+                            int userId = intent.getIntExtra("userId", -1);
+                            long ttl = component != null ? 8000L : 3000L;
+                            FreeformRequest request = new FreeformRequest(pkgName, component, userId,
+                                    android.os.SystemClock.uptimeMillis() + ttl);
+                            synchronized (freeformRequestLock) {
+                                pendingFreeformRequest = request;
+                            }
                         }
                     }
                 };
@@ -3421,12 +3465,11 @@ public class System {
                 boolean openInFw = (boolean) param.getResult();
                 if (!openInFw) {
                     Intent intent = (Intent) param.getArgs()[1];
-                    openInFw = shouldOpenInFreeForm(intent, freeformCallingPackage);
+                    int launchUser = param.getArgs().length > 2 && param.getArgs()[2] instanceof Integer
+                            ? (Integer) param.getArgs()[2] : -1;
+                    openInFw = shouldOpenInFreeForm(intent, freeformCallingPackage, launchUser);
                 }
 //                XposedHelpers.log("actInfo: " + openInFw + " - " + param.getArgs()[0] +  " - " + freeformCallingPackage + " | " + param.getArgs()[1]);
-                if (openInFw) {
-                    nextFreeformPackage = ModuleHelper.NOT_EXIST_SYMBOL;
-                }
                 param.setResult(openInFw);
             }
         });

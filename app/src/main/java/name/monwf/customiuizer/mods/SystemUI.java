@@ -25,6 +25,8 @@ import android.content.DialogInterface;
 import android.service.notification.NotificationListenerService.Ranking;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.database.ContentObserver;
@@ -122,10 +124,13 @@ import name.monwf.customiuizer.mods.utils.HookerClassHelper;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHook;
 import name.monwf.customiuizer.mods.utils.ModuleHelper;
 import name.monwf.customiuizer.mods.utils.CollapseRule;
+import name.monwf.customiuizer.mods.utils.CustomTiles;
 import name.monwf.customiuizer.mods.utils.ResourceHooks;
 import name.monwf.customiuizer.mods.utils.SliderReadout;
 import name.monwf.customiuizer.mods.utils.StatusBarNetworkSpeed;
 import name.monwf.customiuizer.mods.utils.StepCounterController;
+import name.monwf.customiuizer.mods.utils.TileGrid;
+import name.monwf.customiuizer.mods.utils.TileStyle;
 import name.monwf.customiuizer.mods.utils.VolumeBlur;
 import name.monwf.customiuizer.mods.utils.XposedHelpers;
 import name.monwf.customiuizer.utils.BatteryIndicator;
@@ -649,8 +654,12 @@ public class SystemUI {
 
     public static void AddCustomTileHook(PackageReadyParam lpparam) {
         final boolean enable5G = MainModule.mPrefs.getBoolean("system_fivegtile");
-        final boolean enableFps = MainModule.mPrefs.getBoolean("system_cc_fpstile");
+        // The legacy SurfaceFlinger transaction is not verified on Android 16; keep this tile unavailable.
+        final boolean enableFps = false;
         final boolean enableFloatingTime = MainModule.mPrefs.getBoolean("system_cc_floatingtimetile");
+        if (MainModule.mPrefs.getBoolean("system_cc_fpstile")) {
+            XposedHelpers.log("Custom FPS tile unavailable: no verified Android 16 display-service control");
+        }
         ModuleHelper.findAndHookMethod("com.android.systemui.SystemUIApplication", lpparam.getClassLoader(), "onCreate", new MethodHook() {
             private boolean isListened = false;
             @Override
@@ -660,16 +669,13 @@ public class SystemUI {
                     Context mContext = (Context) XposedHelpers.callMethod(param.getThisObject(), "getApplicationContext");
                     int stockTilesResId = mContext.getResources().getIdentifier("miui_quick_settings_tiles_stock", "string", lpparam.getPackageName());
                     String stockTiles = mContext.getString(stockTilesResId);
-                    if (enable5G) {
-                        stockTiles = stockTiles  + ",custom_5G";
+                    List<String> stock = new ArrayList<>();
+                    for (String spec : stockTiles.split(",")) {
+                        if (!spec.trim().isEmpty()) stock.add(spec.trim());
                     }
-                    if (enableFps) {
-                        stockTiles = stockTiles + ",custom_FPS";
-                    }
-                    if (enableFloatingTime) {
-                        stockTiles = stockTiles + ",custom_floatingtime";
-                    }
-                    MainModule.resHooks.setObjectReplacement("com.android.systemui", "string", "miui_quick_settings_tiles_stock", stockTiles);
+                    List<String> merged = CustomTiles.merge(stock, enable5G, enableFps, enableFloatingTime);
+                    MainModule.resHooks.setObjectReplacement("com.android.systemui", "string",
+                            "miui_quick_settings_tiles_stock", String.join(",", merged));
                 }
             }
         });
@@ -750,19 +756,14 @@ public class SystemUI {
                         }
                         else {
                             ContentObserver contentObserver = (ContentObserver) XposedHelpers.getAdditionalInstanceField(param.getThisObject(), "tileListener");
-                            mContext.getContentResolver().unregisterContentObserver(contentObserver);
+                            if (contentObserver != null) {
+                                mContext.getContentResolver().unregisterContentObserver(contentObserver);
+                                XposedHelpers.removeAdditionalInstanceField(param.getThisObject(), "tileListener");
+                            }
                         }
                     }
                     else if ("custom_FPS".equals(tileName)) {
-                        boolean mListening = (boolean) param.getArgs()[0];
-                        if (mListening) {
-                            Class<?> ServiceManager = findClass("android.os.ServiceManager", lpparam.getClassLoader());
-                            Object mSurfaceFlinger = XposedHelpers.callStaticMethod(ServiceManager, "getService", "SurfaceFlinger");
-                            XposedHelpers.setAdditionalInstanceField(param.getThisObject(), "mSurfaceFlinger", mSurfaceFlinger);
-                        }
-                        else {
-                            XposedHelpers.removeAdditionalInstanceField(param.getThisObject(), "mSurfaceFlinger");
-                        }
+                        // Never attach or replay the unverified legacy display-service transaction.
                     }
                     else if ("custom_floatingtime".equals(tileName)) {
                         Context mContext = (Context) XposedHelpers.getObjectField(param.getThisObject(), "mContext");
@@ -779,7 +780,10 @@ public class SystemUI {
                         }
                         else {
                             ContentObserver contentObserver = (ContentObserver) XposedHelpers.getAdditionalInstanceField(param.getThisObject(), "tileListener");
-                            mContext.getContentResolver().unregisterContentObserver(contentObserver);
+                            if (contentObserver != null) {
+                                mContext.getContentResolver().unregisterContentObserver(contentObserver);
+                                XposedHelpers.removeAdditionalInstanceField(param.getThisObject(), "tileListener");
+                            }
                         }
                     }
 
@@ -823,17 +827,7 @@ public class SystemUI {
                         manager.setUserFiveGEnabled(!manager.isUserFiveGEnabled());
                     }
                     else if ("custom_FPS".equals(tileName)) {
-                        IBinder mSurfaceFlinger = (IBinder) XposedHelpers.getAdditionalInstanceField(param.getThisObject(), "mSurfaceFlinger");
-                        if (mSurfaceFlinger != null) {
-                            Object mState = XposedHelpers.getObjectField(param.getThisObject(), "mState");
-                            boolean enabled = XposedHelpers.getBooleanField(mState, "value");
-                            Parcel obtain = Parcel.obtain();
-                            obtain.writeInterfaceToken("android.ui.ISurfaceComposer");
-                            obtain.writeInt(enabled ? 0 : 1);
-                            mSurfaceFlinger.transact(1034, obtain, null, 0);
-                            obtain.recycle();
-                            XposedHelpers.callMethod(param.getThisObject(), "refreshState");
-                        }
+                        // Unavailable: do not alter or fake display-service state.
                     }
                     else if ("custom_floatingtime".equals(tileName)) {
                         Context mContext = (Context) XposedHelpers.getObjectField(param.getThisObject(), "mContext");
@@ -870,17 +864,7 @@ public class SystemUI {
                         isEnable = manager.isUserFiveGEnabled();
                     }
                     else if ("custom_FPS".equals(tileName)) {
-                        IBinder mSurfaceFlinger = (IBinder) XposedHelpers.getAdditionalInstanceField(param.getThisObject(), "mSurfaceFlinger");
-                        if (mSurfaceFlinger != null) {
-                            Parcel obtain = Parcel.obtain();
-                            Parcel obtain2 = Parcel.obtain();
-                            obtain.writeInterfaceToken("android.ui.ISurfaceComposer");
-                            obtain.writeInt(2);
-                            mSurfaceFlinger.transact(1034, obtain, obtain2, 0);
-                            isEnable = obtain2.readBoolean();
-                            obtain2.recycle();
-                            obtain.recycle();
-                        }
+                        isEnable = false;
                     }
                     else if ("custom_floatingtime".equals(tileName)) {
                         Context mContext = (Context) XposedHelpers.getObjectField(param.getThisObject(), "mContext");
@@ -889,7 +873,8 @@ public class SystemUI {
                     if (tileName.startsWith("custom_")) {
                         Object booleanState = param.getArgs()[0];
                         XposedHelpers.setObjectField(booleanState, "value", isEnable);
-                        XposedHelpers.setObjectField(booleanState, "state", isEnable ? 2 : 1);
+                        int tileState = "custom_FPS".equals(tileName) ? 0 : (isEnable ? 2 : 1);
+                        XposedHelpers.setObjectField(booleanState, "state", tileState);
                         String tileLabel = (String) XposedHelpers.callMethod(param.getThisObject(), "getTileLabel");
                         XposedHelpers.setObjectField(booleanState, "label", tileLabel);
                         XposedHelpers.setObjectField(booleanState, "contentDescription", tileLabel);
@@ -2457,14 +2442,63 @@ public class SystemUI {
 
     private static float iconScaleRatio = 1f;
     public static void SystemCCGridHookLoader(ClassLoader pluginLoader) {
-        int cols = MainModule.mPrefs.getInt("system_ccgridcolumns", 4);
-        iconScaleRatio = 4f / cols;
+        int configured = MainModule.mPrefs.getInt("system_ccgridcolumns", 4);
+        if (configured != 5 && configured != 6) return;
+        final int cols = configured;
+        installPanelFeature(pluginLoader, "cc-grid", () -> installSystemCCGridHook(pluginLoader, cols));
+    }
+
+    private static boolean canInstallSystemCCGrid(ClassLoader pluginLoader) {
+        try {
+            Class<?> iconView = findClassIfExists("miui.systemui.controlcenter.qs.tileview.QSTileItemIconView", pluginLoader);
+            Class<?> itemView = findClassIfExists("miui.systemui.controlcenter.qs.tileview.QSTileItemView", pluginLoader);
+            Class<?> panelController = findClassIfExists("miui.systemui.controlcenter.panel.main.MainPanelController", pluginLoader);
+            Class<?> distributor = findClassIfExists("miui.systemui.controlcenter.panel.main.MainPanelContentDistributor", pluginLoader);
+            Class<?> adapter = findClassIfExists("miui.systemui.controlcenter.panel.main.recyclerview.MainPanelAdapter", pluginLoader);
+            Class<?> grid = findClassIfExists("androidx.recyclerview.widget.GridLayoutManager", pluginLoader);
+            if (iconView == null || itemView == null || panelController == null
+                    || distributor == null || adapter == null || grid == null) return false;
+            return XposedHelpers.findMethodExactIfExists(iconView, "updateIconSize") != null
+                    && XposedHelpers.findFieldIfExists(iconView, "card") != null
+                    && XposedHelpers.findFieldIfExists(iconView, "icon") != null
+                    && XposedHelpers.findMethodExactIfExists(itemView, "updateContainerHeight") != null
+                    && XposedHelpers.findFieldIfExists(itemView, "containerHeight") != null
+                    && XposedHelpers.findMethodExactIfExists(panelController, "setUseSeparatedPanels", Boolean.class) != null
+                    && XposedHelpers.findMethodExactIfExists(panelController, "updatePanelSize") != null
+                    && XposedHelpers.findMethodExactIfExists(distributor, "distributePanels", boolean.class) != null
+                    && XposedHelpers.findFieldIfExists(distributor, "leftAdapter") != null
+                    && XposedHelpers.findFieldIfExists(distributor, "rightAdapter") != null
+                    && XposedHelpers.findFieldIfExists(distributor, "leftPanelContent") != null
+                    && XposedHelpers.findFieldIfExists(distributor, "rightPanelContent") != null
+                    && XposedHelpers.findFieldIfExists(distributor, "inited") != null
+                    && XposedHelpers.findMethodExactIfExists(adapter, "updateSpanCount") != null
+                    && XposedHelpers.findMethodExactIfExists(adapter, "setSpan", int.class) != null
+                    && XposedHelpers.findFieldIfExists(adapter, "layoutManager") != null
+                    && XposedHelpers.findFieldIfExists(adapter, "contentMap") != null
+                    && XposedHelpers.findMethodExactIfExists(grid, "setSpanCount", int.class) != null;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static void setAdapterSpan(Object adapter, int cols) {
+        if (adapter == null) return;
+        XposedHelpers.setIntField(adapter, "span", cols);
+        Object layoutManager = XposedHelpers.getObjectField(adapter, "layoutManager");
+        if (layoutManager != null) XposedHelpers.callMethod(layoutManager, "setSpanCount", cols);
+    }
+
+    private static void installSystemCCGridHook(ClassLoader pluginLoader, int cols) {
+        if (!canInstallSystemCCGrid(pluginLoader)) {
+            throw new IllegalStateException("control center grid components incomplete");
+        }
+        iconScaleRatio = TileGrid.scale(cols);
         MethodHook updateIconSizeHook = new MethodHook() {
             @Override
             protected void before(MethodHookParam param) throws Throwable {
                 if (!XposedHelpers.getBooleanField(param.getThisObject(), "card")) {
                     ImageView iconFrame = (ImageView) XposedHelpers.getObjectField(param.getThisObject(), "icon");
-                    int iconSize = (int) Helpers.dp2px(68f * iconScaleRatio);
+                    int iconSize = Math.round(Helpers.dp2px(TileGrid.iconDp(cols)));
                     iconFrame.getLayoutParams().width = iconSize;
                     iconFrame.getLayoutParams().height = iconSize;
                     param.returnAndSkip(null);
@@ -2475,7 +2509,7 @@ public class SystemUI {
         ModuleHelper.findAndHookMethod("miui.systemui.controlcenter.qs.tileview.QSTileItemView", pluginLoader, "updateContainerHeight", new MethodHook() {
             @Override
             protected void after(MethodHookParam param) throws Throwable {
-                int iconSize = (int) Helpers.dp2px(85f * iconScaleRatio + 1);
+                int iconSize = Math.round(Helpers.dp2px(TileGrid.rowDp(cols)));
                 XposedHelpers.setObjectField(param.getThisObject(), "containerHeight", iconSize);
             }
         });
@@ -2595,15 +2629,27 @@ public class SystemUI {
             }
         };
 
+        ModuleHelper.findAndHookMethod("miui.systemui.controlcenter.panel.main.recyclerview.MainPanelAdapter",
+                pluginLoader, "updateSpanCount", new MethodHook() {
+                    @Override
+                    protected void before(MethodHookParam param) throws Throwable {
+                        setAdapterSpan(param.getThisObject(), cols);
+                        param.returnAndSkip(null);
+                    }
+                });
         ModuleHelper.hookAllConstructors("miui.systemui.controlcenter.panel.main.MainPanelContentDistributor", pluginLoader, new MethodHook() {
             boolean isHooked = false;
             @Override
             protected void after(MethodHookParam param) throws Throwable {
                 Object leftAdapter = XposedHelpers.getObjectField(param.getThisObject(), "leftAdapter");
-                XposedHelpers.setAdditionalInstanceField(leftAdapter, "leftAdapter", true);
-                Object layoutManager = XposedHelpers.getObjectField(leftAdapter, "layoutManager");
-                XposedHelpers.callMethod(layoutManager, "setSpanCount", cols);
-                Object spanSizeLookup = XposedHelpers.callMethod(layoutManager, "getSpanSizeLookup");
+                Object rightAdapter = ModuleHelper.getObjectFieldSilently(param.getThisObject(), "rightAdapter");
+                for (Object adapter : new Object[] {leftAdapter, rightAdapter}) {
+                    if (adapter == null || adapter == ModuleHelper.NOT_EXIST_SYMBOL) continue;
+                    XposedHelpers.setAdditionalInstanceField(adapter, "leftAdapter", true);
+                    setAdapterSpan(adapter, cols);
+                }
+                Object leftLayoutManager = XposedHelpers.getObjectField(leftAdapter, "layoutManager");
+                Object spanSizeLookup = XposedHelpers.callMethod(leftLayoutManager, "getSpanSizeLookup");
                 if (!isHooked) {
                     isHooked = true;
                     ModuleHelper.findAndHookMethod(spanSizeLookup.getClass(), "getSpanSize", int.class, spanSizeHook);
@@ -2704,11 +2750,23 @@ public class SystemUI {
         });
     }
     public static void CCBluetoothAsCardHook(ClassLoader pluginLoader) {
-        ModuleHelper.findAndHookMethod("miui.systemui.controlcenter.qs.QSController", pluginLoader, "getCardStyleTileSpecs", new MethodHook() {
-            @Override
-            protected void before(MethodHookParam param) throws Throwable {
-                param.returnAndSkip(List.of("wifi", "cell", "bt", "flashlight"));
-            }
+        installPanelFeature(pluginLoader, "cc-tile-cards", () -> {
+            boolean hooked = ModuleHelper.findAndHookMethodSilently(
+                    "miui.systemui.controlcenter.qs.QSController", pluginLoader,
+                    "getCardStyleTileSpecs", new MethodHook() {
+                        @Override
+                        protected void after(MethodHookParam param) {
+                            List<String> nativeSpecs = new ArrayList<>();
+                            if (param.getResult() instanceof List<?> list) {
+                                for (Object item : list) {
+                                    if (item instanceof String spec) nativeSpecs.add(spec);
+                                }
+                            }
+                            boolean enabled = MainModule.mPrefs.getBoolean("system_cc_btandtorch_ascard");
+                            param.setResult(TileStyle.cards(nativeSpecs, enabled));
+                        }
+                    });
+            if (!hooked) throw new IllegalStateException("QSController.getCardStyleTileSpecs unavailable");
         });
     }
     public static void CCTileColorHook() {
@@ -2718,12 +2776,13 @@ public class SystemUI {
 
         int iconColor = MainModule.mPrefs.getInt("system_cc_tile_enabled_iconcolor_custom", 0xffffffff);
         MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_icon_enabled_color", iconColor);
+        MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_miui_cellular_icon_enabled_color", iconColor);
+        MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_miui_flashlight_icon_enabled_color", iconColor);
+        MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_auto_brightness_icon_enabled_color", iconColor);
     }
     public static void CCCardColorHook(ClassLoader pluginLoader) {
         int customColor = MainModule.mPrefs.getInt("system_cc_card_enabled_color_custom", 0xff3482ff);
-        MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_card_cellular_color", customColor);
         MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_card_enabled_color", customColor);
-        MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_card_flashlight_color", customColor);
 
         int primaryColor = MainModule.mPrefs.getInt("system_cc_card_enabled_primary_textcolor", 0xffffffff);
         MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_card_primary_text_enabled_color", primaryColor);
@@ -2731,26 +2790,26 @@ public class SystemUI {
         MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_card_secondary_text_enabled_color", secondaryColor);
 
         int iconColor = MainModule.mPrefs.getInt("system_cc_card_enabled_iconcolor_custom", 0xffffffff);
-        if (iconColor != 0xffffffff) {
-            ModuleHelper.findAndHookMethod("miui.systemui.controlcenter.qs.tileview.QSCardItemIconView", pluginLoader, "updateResources", new MethodHook() {
-                @Override
-                protected void after(MethodHookParam param) throws Throwable {
-                    XposedHelpers.setObjectField(param.getThisObject(), "iconColor", iconColor);
-                }
-            });
-        }
+        installPanelFeature(pluginLoader, "cc-card-colors", () -> {
+            boolean hooked = ModuleHelper.findAndHookMethodSilently(
+                    "miui.systemui.controlcenter.qs.tileview.QSCardItemIconView", pluginLoader,
+                    "updateResources", new MethodHook() {
+                        @Override
+                        protected void after(MethodHookParam param) throws Throwable {
+                            XposedHelpers.setIntField(param.getThisObject(), "defaultIconColor", iconColor);
+                            XposedHelpers.setIntField(param.getThisObject(), "miuiCellularTileIconColor", iconColor);
+                        }
+                    });
+            if (!hooked) throw new IllegalStateException("QSCardItemIconView.updateResources unavailable");
+        });
     }
     public static void CCSliderColorHook() {
         int customColor = MainModule.mPrefs.getInt("system_cc_slider_progress_color", 0xffffffff);
         MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "toggle_slider_progress_color", customColor);
-        int[] blendColors = {customColor, 3};
-        MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "integer-array", "toggle_slider_progress_blend_colors", blendColors);
 
         int iconColor = MainModule.mPrefs.getInt("system_cc_slider_icon_color", 0xff959595);
         if (iconColor != 0xff959595) {
             MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "toggle_slider_icon_color", iconColor);
-            int[] iconBlendColors = {iconColor, 3};
-            MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "integer-array", "toggle_slider_icon_blend_colors", iconBlendColors);
         }
     }
 
@@ -3038,26 +3097,37 @@ public class SystemUI {
     }
 
     public static void CCTileCornerHook(ClassLoader pluginLoader) {
-        ModuleHelper.findAndHookMethod("miui.systemui.controlcenter.qs.tileview.QSTileItemIconView", pluginLoader, "getCornerRadius", new MethodHook() {
+        installPanelFeature(pluginLoader, "cc-tile-corner", () -> {
+            int cols = Math.max(4, Math.min(6, MainModule.mPrefs.getInt("system_ccgridcolumns", 4)));
+            float radiusDp = TileStyle.radiusDp(cols);
+            boolean radiusHooked = ModuleHelper.findAndHookMethodSilently(
+                    "miui.systemui.controlcenter.qs.tileview.QSTileItemIconView", pluginLoader,
+                    "getCornerRadius", new MethodHook() {
             @Override
             protected void before(final MethodHookParam param) throws Throwable {
-                float radius = 20 * iconScaleRatio;
-                param.returnAndSkip(Helpers.dp2px(radius));
+                param.returnAndSkip(Helpers.dp2px(radiusDp));
             }
         });
-        MethodHook radiusHook = new MethodHook() {
+            MethodHook radiusHook = new MethodHook() {
             @Override
             protected void after(MethodHookParam param) throws Throwable {
                 Object drawable = param.getResult();
                 GradientDrawable gradientDrawable = drawable instanceof GradientDrawable ? (GradientDrawable) drawable : null;
                 if (gradientDrawable != null) {
-                    float radius = 20 * iconScaleRatio;
-                    gradientDrawable.setCornerRadius(Helpers.dp2px(radius));
+                    gradientDrawable.setCornerRadius(Helpers.dp2px(radiusDp));
                 }
             }
         };
-        ModuleHelper.hookAllMethods("miui.systemui.controlcenter.qs.tileview.QSTileItemIconView", pluginLoader, "getDisabledBackgroundDrawable", radiusHook);
-        ModuleHelper.hookAllMethods("miui.systemui.controlcenter.qs.tileview.QSTileItemIconView", pluginLoader, "getActiveBackgroundDrawable", radiusHook);
+            boolean disabledHooked = ModuleHelper.hookAllMethodsSilently(
+                    "miui.systemui.controlcenter.qs.tileview.QSTileItemIconView", pluginLoader,
+                    "getDisabledBackgroundDrawable", radiusHook);
+            boolean activeHooked = ModuleHelper.hookAllMethodsSilently(
+                    "miui.systemui.controlcenter.qs.tileview.QSTileItemIconView", pluginLoader,
+                    "getActiveBackgroundDrawable", radiusHook);
+            if (!radiusHooked || !disabledHooked || !activeHooked) {
+                throw new IllegalStateException("tile corner hooks unavailable");
+            }
+        });
     }
 
     private static boolean isSlidingStart = false;
@@ -4540,22 +4610,39 @@ public class SystemUI {
                 Object longClickIntent = XposedHelpers.callMethod(param.getThisObject(), "getLongClickIntent");
                 if (longClickIntent != null) {
                     Intent intent = (Intent) longClickIntent;
-                    String action = intent.getAction();
-                    boolean isSettings = action.startsWith("android.settings");
-                    if (!isSettings && intent.getComponent() != null) {
-                        ForegroundInfo foregroundInfo = ProcessManager.getForegroundInfo();
-                        if (foregroundInfo != null) {
-                            String topPackage = foregroundInfo.mForegroundPackageName;
-                            if ("com.miui.home".equals(topPackage)) {
-                                return;
+                    Context mContext = (Context) XposedHelpers.getObjectField(param.getThisObject(), "mContext");
+                    if (mContext == null) return;
+                    if (!MainModule.mPrefs.getBoolean("system_cc_freeform_when_longclick")) return;
+                    ComponentName target = intent.getComponent();
+                    if (target == null) {
+                        List<ResolveInfo> resolved = mContext.getPackageManager().queryIntentActivities(
+                                intent, PackageManager.MATCH_DEFAULT_ONLY);
+                        if (resolved != null) {
+                            for (ResolveInfo info : resolved) {
+                                if (info.activityInfo == null) continue;
+                                if ("com.android.settings".equals(info.activityInfo.packageName)
+                                        || ("com.android.phone".equals(info.activityInfo.packageName)
+                                        && info.activityInfo.name.contains(".settings.MobileNetworkSettings"))) {
+                                    target = new ComponentName(info.activityInfo.packageName, info.activityInfo.name);
+                                    break;
+                                }
                             }
                         }
-                        Intent bIntent = new Intent(ACTION_PREFIX + "SetFreeFormPackage");
-                        bIntent.putExtra("package", intent.getComponent().getPackageName());
-                        bIntent.setPackage("android");
-                        Context mContext = (Context) XposedHelpers.getObjectField(param.getThisObject(), "mContext");
-                        mContext.sendBroadcast(bIntent);
                     }
+                    if (target == null) return;
+                    String pkgName = target.getPackageName();
+                    boolean supported = "com.android.settings".equals(pkgName)
+                            || ("com.android.phone".equals(pkgName) && target.getClassName().contains(".settings.MobileNetworkSettings"));
+                    if (!supported) return;
+                    ForegroundInfo foregroundInfo = ProcessManager.getForegroundInfo();
+                    if (foregroundInfo != null && "com.miui.home".equals(foregroundInfo.mForegroundPackageName)) return;
+                    Intent bIntent = new Intent(ACTION_PREFIX + "SetFreeFormPackage");
+                    bIntent.putExtra("package", pkgName);
+                    bIntent.putExtra("component", target.flattenToString());
+                    bIntent.putExtra("userId", android.os.Process.myUserHandle().hashCode());
+                    bIntent.putExtra("token", SystemClock.uptimeMillis());
+                    bIntent.setPackage("android");
+                    mContext.sendBroadcast(bIntent);
                 }
             }
         });
