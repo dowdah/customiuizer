@@ -128,6 +128,7 @@ import miui.process.ProcessManager;
 import name.monwf.customiuizer.MainModule;
 import name.monwf.customiuizer.R;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper;
+import name.monwf.customiuizer.mods.utils.AutoRange;
 import name.monwf.customiuizer.mods.utils.AlarmIconTiming;
 import name.monwf.customiuizer.mods.utils.ChannelTarget;
 import name.monwf.customiuizer.mods.utils.ControlCenterClock;
@@ -1252,89 +1253,156 @@ public class System {
         int timeout = MainModule.mPrefs.getInt("system_chargeanimtime", 20) * 1000;
         ModuleHelper.findAndHookMethod("com.miui.charge.container.MiuiChargeAnimationView", lpparam.getClassLoader(), "getAnimationDuration", HookerClassHelper.returnConstant(timeout));
     }
-    private static float brightnessMaximum = 1.0f;
-    private static float brightnessMinimum = 0f;
-    private static int GAMMA_SPACE_MAX = - 1;
-    private static float constrainValue(float val, Class<?> BrightnessUtils) {
-        if (val < 0) val = 0;
-        if (val > 1) val = 1;
+    private static volatile float brightnessMaximum = 1.0f;
+    private static volatile float brightnessMinimum = 0f;
+    private static volatile int GAMMA_SPACE_MAX = -1;
 
-        if (GAMMA_SPACE_MAX == -1) {
-            GAMMA_SPACE_MAX = XposedHelpers.getStaticIntField(BrightnessUtils, "GAMMA_SPACE_MAX");
+    private static float autoBrightnessBound(Object controller, String fieldName, float fallback) {
+        Object value = ModuleHelper.getObjectFieldSilently(controller, fieldName);
+        if (value instanceof Float f && Float.isFinite(f)) return f;
+        if (value instanceof Integer i) return i.floatValue();
+        return fallback;
+    }
+
+    private static Float convertedLinearLimit(int percent, float envMin, float envMax,
+                                              Class<?> brightnessUtils, int gammaMax) {
+        if (!Float.isFinite(envMin) || !Float.isFinite(envMax) || envMin < 0f || envMax > 1f || envMin > envMax) {
+            return null;
         }
-        boolean limitmin = MainModule.mPrefs.getBoolean("system_autobrightness_limitmin");
-        boolean limitmax = MainModule.mPrefs.getBoolean("system_autobrightness_limitmax");
-        if (limitmin) {
-            int min_pct = MainModule.mPrefs.getInt("system_autobrightness_min", 25);
-            float min = (float) XposedHelpers.callStaticMethod(BrightnessUtils, "convertGammaToLinearFloat", (int)(min_pct / 100f * GAMMA_SPACE_MAX), brightnessMinimum, brightnessMaximum);
-            if (val < min) {
-                val = min;
+        try {
+            int gamma = Math.max(0, Math.min(gammaMax, Math.round(percent / 100f * gammaMax)));
+            Object converted = XposedHelpers.callStaticMethod(brightnessUtils, "convertGammaToLinearFloat",
+                    gamma, envMin, envMax);
+            if (!(converted instanceof Float linear) || !Float.isFinite(linear)) return null;
+            return linear;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static float applyAutoBrightnessRange(float val, Object controller, Class<?> brightnessUtils) {
+        if (!Float.isFinite(val) || val < 0f) return val;
+        if (GAMMA_SPACE_MAX <= 0) {
+            try {
+                GAMMA_SPACE_MAX = XposedHelpers.getStaticIntField(brightnessUtils, "GAMMA_SPACE_MAX");
+            } catch (Throwable t) {
+                return val;
             }
         }
-        if (limitmax) {
-            int max_pct = MainModule.mPrefs.getInt("system_autobrightness_max", 75);
-            float max = (float) XposedHelpers.callStaticMethod(BrightnessUtils, "convertGammaToLinearFloat", (int)(max_pct / 100f * GAMMA_SPACE_MAX), brightnessMinimum, brightnessMaximum);
-            if (val > max) {
-                val = max;
-            }
-        }
-        return val;
+        boolean limitMin = MainModule.mPrefs.getBoolean("system_autobrightness_limitmin");
+        boolean limitMax = MainModule.mPrefs.getBoolean("system_autobrightness_limitmax");
+        if (!limitMin && !limitMax) return val;
+        float envMin = autoBrightnessBound(controller, "mScreenBrightnessRangeMinimum", brightnessMinimum);
+        float envMax = autoBrightnessBound(controller, "mScreenBrightnessRangeMaximum", brightnessMaximum);
+        Float min = limitMin ? convertedLinearLimit(
+                MainModule.mPrefs.getInt("system_autobrightness_min", 25), envMin, envMax,
+                brightnessUtils, GAMMA_SPACE_MAX) : null;
+        Float max = limitMax ? convertedLinearLimit(
+                MainModule.mPrefs.getInt("system_autobrightness_max", 75), envMin, envMax,
+                brightnessUtils, GAMMA_SPACE_MAX) : null;
+        if ((limitMin && min == null) || (limitMax && max == null)) return val;
+        return AutoRange.limit(val, min, max);
     }
 
     public static void AutoBrightnessRangeHook(SystemServerStartingParam lpparam) {
-        final Class<?> BrightnessUtils = findClass("com.miui.server.input.knock.checker.KnockGestureHorizontalBrightness$BrightnessUtils", lpparam.getClassLoader());
-        MethodHook constrainVal = new MethodHook() {
+        ClassLoader loader = lpparam.getClassLoader();
+        final Class<?> brightnessUtils = findClassIfExists(
+                "com.miui.server.input.knock.checker.KnockGestureHorizontalBrightness$BrightnessUtils", loader);
+        if (brightnessUtils == null) return;
+        MethodHook automaticHook = new MethodHook() {
             @Override
             protected void after(final MethodHookParam param) throws Throwable {
-                float val = (float)param.getResult();
-                if (val >= 0) {
-                    float res = constrainValue(val, BrightnessUtils);
-                    param.setResult(res);
+                if (param.getResult() instanceof Float val) {
+                    param.setResult(applyAutoBrightnessRange(val, param.getThisObject(), brightnessUtils));
                 }
             }
         };
-        ModuleHelper.findAndHookMethod("com.android.server.display.AutomaticBrightnessController", lpparam.getClassLoader(), "clampScreenBrightness", float.class, constrainVal);
-        ModuleHelper.findAndHookMethod("com.android.server.display.DisplayPowerController", lpparam.getClassLoader(), "clampScreenBrightness", float.class, constrainVal);
-        ModuleHelper.findAndHookMethod("com.android.server.MiuiUiModeManagerServiceStubImpl", lpparam.getClassLoader(), "updateAlpha", Context.class, float.class, float.class, float.class, new MethodHook() {
-            @Override
-            protected void before(MethodHookParam param) throws Throwable {
-                brightnessMinimum = (float) param.getArgs()[3];
-                brightnessMaximum = (float) param.getArgs()[2];
-            }
-        });
+        ModuleHelper.findAndHookMethodSilently("com.android.server.display.AutomaticBrightnessController",
+                loader, "clampScreenBrightness", float.class, automaticHook);
+        ModuleHelper.findAndHookMethodSilently("com.android.server.display.DisplayPowerController",
+                loader, "clampScreenBrightness", float.class, new MethodHook() {
+                    @Override
+                    protected void after(final MethodHookParam param) throws Throwable {
+                        if (!(param.getResult() instanceof Float val)) return;
+                        Object strategy = ModuleHelper.getObjectFieldSilently(
+                                param.getThisObject(), "mAutomaticBrightnessStrategy");
+                        boolean auto = false;
+                        if (strategy != null && strategy != ModuleHelper.NOT_EXIST_SYMBOL) {
+                            Object use = ModuleHelper.callMethodSilently(strategy, "shouldUseAutoBrightness");
+                            if (use instanceof Boolean b) auto = b;
+                            else auto = Boolean.TRUE.equals(ModuleHelper.getObjectFieldSilently(strategy, "mUseAutoBrightness"));
+                        }
+                        if (!auto) return;
+                        param.setResult(applyAutoBrightnessRange(val, param.getThisObject(), brightnessUtils));
+                    }
+                });
+        ModuleHelper.findAndHookMethodSilently("com.android.server.MiuiUiModeManagerServiceStubImpl",
+                loader, "updateAlpha", Context.class, float.class, float.class, float.class, new MethodHook() {
+                    @Override
+                    protected void before(MethodHookParam param) throws Throwable {
+                        if (param.getArgsCount() >= 4 && param.getArgs()[3] instanceof Float min
+                                && param.getArgs()[2] instanceof Float max) {
+                            brightnessMinimum = min;
+                            brightnessMaximum = max;
+                        }
+                    }
+                });
     }
 
     public static void AutoBrightnessAfterScreenOffHook(SystemServerStartingParam lpparam) {
-        ModuleHelper.findAndHookMethod("com.android.server.display.DisplayPowerController", lpparam.getClassLoader(), "setScreenState", int.class, int.class, boolean.class, new MethodHook() {
-            boolean stateChanged = false;
-            @Override
-            protected void before(MethodHookParam param) throws Throwable {
-                int state = (int) param.getArgs()[0];
-                boolean reportOnly = (boolean) param.getArgs()[2];
-                Object mBrightnessStrategy = XposedHelpers.getObjectField(param.getThisObject(), "mAutomaticBrightnessStrategy");
-                boolean mUseAutoBrightness = XposedHelpers.getBooleanField(mBrightnessStrategy, "mUseAutoBrightness");
-                if (state == 1  && mUseAutoBrightness && !reportOnly) {
-                    Object mPowerState = XposedHelpers.getObjectField(param.getThisObject(), "mPowerState");
-                    int mScreenState = XposedHelpers.getIntField(mPowerState, "mScreenState");
-                    stateChanged = state != mScreenState;
-                }
-                else {
-                    stateChanged = false;
-                }
-            }
-
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                if (stateChanged) {
-                    boolean readyToUpdateDisplayState = (boolean) XposedHelpers.callMethod(param.getThisObject(), "readyToUpdateDisplayState");
-                    if (readyToUpdateDisplayState) {
-                        Handler mHandler = (Handler) XposedHelpers.getObjectField(param.getThisObject(), "mHandler");
-                        Message msg = mHandler.obtainMessage(255);
-                        mHandler.sendMessage(msg);
+        ClassLoader loader = lpparam.getClassLoader();
+        ModuleHelper.findAndHookMethodSilently("com.android.server.display.DisplayPowerController",
+                loader, "setScreenState", int.class, int.class, boolean.class, new MethodHook() {
+                    @Override
+                    protected void before(final MethodHookParam param) throws Throwable {
+                        boolean candidate = false;
+                        Object controller = param.getThisObject();
+                        try {
+                            int next = (Integer) param.getArgs()[0];
+                            boolean reportOnly = (Boolean) param.getArgs()[2];
+                            Object strategy = ModuleHelper.getObjectFieldSilently(
+                                    controller, "mAutomaticBrightnessStrategy");
+                            boolean auto = false;
+                            if (strategy != null && strategy != ModuleHelper.NOT_EXIST_SYMBOL) {
+                                Object use = ModuleHelper.callMethodSilently(strategy, "shouldUseAutoBrightness");
+                                if (use instanceof Boolean b) auto = b;
+                                else auto = Boolean.TRUE.equals(ModuleHelper.getObjectFieldSilently(strategy, "mUseAutoBrightness"));
+                            }
+                            int previous = -1;
+                            Object powerState = ModuleHelper.getObjectFieldSilently(controller, "mPowerState");
+                            if (powerState != null && powerState != ModuleHelper.NOT_EXIST_SYMBOL) {
+                                Object state = ModuleHelper.callMethodSilently(powerState, "getScreenState");
+                                if (state instanceof Integer i) previous = i;
+                                else {
+                                    Object fallback = ModuleHelper.getObjectFieldSilently(powerState, "mScreenState");
+                                    if (fallback instanceof Integer i) previous = i;
+                                }
+                            }
+                            candidate = previous >= 0 && AutoRange.reset(auto, reportOnly, previous, next);
+                        } catch (Throwable t) {
+                            XposedHelpers.log("Auto brightness off reset probe: " + t.getClass().getSimpleName());
+                        }
+                        XposedHelpers.setAdditionalInstanceField(controller, "nuwaAutoResetCandidate", candidate);
                     }
-                }
-            }
-        });
+
+                    @Override
+                    protected void after(final MethodHookParam param) throws Throwable {
+                        Object controller = param.getThisObject();
+                        Object candidate = XposedHelpers.removeAdditionalInstanceField(controller, "nuwaAutoResetCandidate");
+                        if (!Boolean.TRUE.equals(candidate)) return;
+                        try {
+                            Object powerState = ModuleHelper.getObjectFieldSilently(controller, "mPowerState");
+                            Object state = powerState == null || powerState == ModuleHelper.NOT_EXIST_SYMBOL
+                                    ? null : ModuleHelper.callMethodSilently(powerState, "getScreenState");
+                            if (!(state instanceof Integer current) || current != 1) return;
+                            Object automatic = ModuleHelper.getObjectFieldSilently(controller, "mAutomaticBrightnessController");
+                            if (automatic == null || automatic == ModuleHelper.NOT_EXIST_SYMBOL) return;
+                            XposedHelpers.callMethod(automatic, "resetShortTermModel");
+                        } catch (Throwable t) {
+                            XposedHelpers.log("Auto brightness off reset: " + t.getClass().getSimpleName());
+                        }
+                    }
+                });
     }
 
     public static void NoVersionCheckHook(SystemServerStartingParam lpparam) {

@@ -34,6 +34,7 @@ import android.widget.Toast;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 
 import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHookParam;
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam;
@@ -44,6 +45,8 @@ import name.monwf.customiuizer.mods.utils.BackArea;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHook;
 import name.monwf.customiuizer.mods.utils.ModuleHelper;
+import name.monwf.customiuizer.mods.utils.ShortcutRule;
+import name.monwf.customiuizer.mods.utils.VolumeKey;
 import name.monwf.customiuizer.mods.utils.XposedHelpers;
 import name.monwf.customiuizer.utils.Helpers;
 
@@ -57,6 +60,24 @@ public class Controls {
 	private static boolean isWaitingForVolumeLongPressed = false;
 	private static boolean wasRaise2WakeEnabled = false;
 	private static Handler mHandler;
+	private static boolean isVolumeUpPressed = false;
+	private static boolean isVolumeDownPressed = false;
+	private static boolean volumeMediaChord = false;
+	private static int volumeMediaKey = 0;
+	private static Runnable volumeMediaRunnable;
+	private static Runnable powerFlashRunnable;
+
+	private static void cancelVolumeMediaTimer() {
+		if (mHandler != null && volumeMediaRunnable != null) mHandler.removeCallbacks(volumeMediaRunnable);
+		volumeMediaRunnable = null;
+		isWaitingForVolumeLongPressed = false;
+	}
+
+	private static void cancelPowerFlashTimer() {
+		if (mHandler != null && powerFlashRunnable != null) mHandler.removeCallbacks(powerFlashRunnable);
+		powerFlashRunnable = null;
+		isWaitingForPowerLongPressed = false;
+	}
 
 	private static boolean isTorchEnabled(Context mContext) {
 		return Settings.Global.getInt(mContext.getContentResolver(), "torch_state", 0) != 0;
@@ -97,7 +118,6 @@ public class Controls {
 			@Override
 			protected void before(final MethodHookParam param) throws Throwable {
 				// Power and volkeys are pressed at the same time
-				if (isVolumePressed) return;
 				KeyEvent keyEvent = (KeyEvent)param.getArgs()[0];
 
 				int keycode = keyEvent.getKeyCode();
@@ -107,6 +127,12 @@ public class Controls {
 				// Ignore repeated KeyEvents simulated on Power Key Up
 				if ((flags & KeyEvent.FLAG_VIRTUAL_HARD_KEY) == KeyEvent.FLAG_VIRTUAL_HARD_KEY) return;
 				if ((flags & KeyEvent.FLAG_FROM_SYSTEM) != KeyEvent.FLAG_FROM_SYSTEM || keycode != KeyEvent.KEYCODE_POWER) return;
+				if (isVolumePressed) {
+					cancelVolumeMediaTimer();
+					volumeMediaChord = true;
+					cancelPowerFlashTimer();
+					return;
+				}
 
 				// Power long press
 				final Context mContext = (Context)XposedHelpers.getObjectField(param.getThisObject(), "mContext");
@@ -119,14 +145,16 @@ public class Controls {
 
 					mHandler = (Handler)XposedHelpers.getObjectField(param.getThisObject(), "mHandler");
 
-					int longPressDelay = (MainModule.mPrefs.getBoolean("controls_powerflash_delay") ? ViewConfiguration.getLongPressTimeout() * 3 : ViewConfiguration.getLongPressTimeout()) + 500;
+					int longPressDelay = ShortcutRule.torchDelay(ViewConfiguration.getLongPressTimeout(),
+							MainModule.mPrefs.getBoolean("controls_powerflash_delay"));
 					// Post only one delayed runnable that waits for long press timeout
-					if (!isWaitingForPowerLongPressed) {
-						mHandler.postDelayed(new Runnable() {
+					if (!isWaitingForPowerLongPressed && mHandler != null) {
+						powerFlashRunnable = new Runnable() {
 							@Override
 							@SuppressLint("Wakelock")
 							public void run() {
-								if (isPowerPressed) {
+								powerFlashRunnable = null;
+								if (isPowerPressed && !isVolumePressed && !volumeMediaChord) {
 									isPowerLongPressed = true;
 
 									if (Helpers.mWakeLock == null) {
@@ -141,17 +169,18 @@ public class Controls {
 										if (Helpers.mWakeLock.isHeld()) Helpers.mWakeLock.release();
 									}
 								}
-								isPowerPressed = false;
 								isWaitingForPowerLongPressed = false;
 							}
-						}, longPressDelay);
+						};
+						isWaitingForPowerLongPressed = true;
+						mHandler.postDelayed(powerFlashRunnable, longPressDelay);
 					}
 
-					isWaitingForPowerLongPressed = true;
 					param.returnAndSkip(0);
 				}
 
 				if (action == KeyEvent.ACTION_UP) {
+					cancelPowerFlashTimer();
 					if (isPowerPressed && !isPowerLongPressed) try {
 						if (isTorchEnabled(mContext)) setTorch(mContext, false);
 						if (Helpers.mWakeLock != null && Helpers.mWakeLock.isHeld()) Helpers.mWakeLock.release();
@@ -175,81 +204,98 @@ public class Controls {
 			@Override
 			@SuppressLint("MissingPermission")
 			protected void before(final MethodHookParam param) throws Throwable {
-				// Power and volkeys are pressed at the same time
-				if (isPowerPressed) return;
 				final KeyEvent keyEvent = (KeyEvent)param.getArgs()[0];
-
 				int keycode = keyEvent.getKeyCode();
 				int action = keyEvent.getAction();
 				int flags = keyEvent.getFlags();
-
 				// Ignore repeated KeyEvents simulated on volume Key Up
 				if ((flags & KeyEvent.FLAG_VIRTUAL_HARD_KEY) == KeyEvent.FLAG_VIRTUAL_HARD_KEY) return;
-				if ((flags & KeyEvent.FLAG_FROM_SYSTEM) != KeyEvent.FLAG_FROM_SYSTEM || (keycode != KeyEvent.KEYCODE_VOLUME_UP && keycode != KeyEvent.KEYCODE_VOLUME_DOWN)) return;
-
-				// Volume long press
+				if ((flags & KeyEvent.FLAG_FROM_SYSTEM) != KeyEvent.FLAG_FROM_SYSTEM
+						|| (keycode != KeyEvent.KEYCODE_VOLUME_UP && keycode != KeyEvent.KEYCODE_VOLUME_DOWN)) return;
+				final int configuredAction = keycode == KeyEvent.KEYCODE_VOLUME_UP
+						? MainModule.mPrefs.getStringAsInt("controls_volumemedia_up", 0)
+						: MainModule.mPrefs.getStringAsInt("controls_volumemedia_down", 0);
+				// An unconfigured direction always belongs to the system; 0 never takes over.
+				if (configuredAction == 0) return;
 				final Context mContext = (Context)XposedHelpers.getObjectField(param.getThisObject(), "mContext");
 				final PowerManager mPowerManager = (PowerManager)XposedHelpers.getObjectField(param.getThisObject(), "mPowerManager");
 				if (mPowerManager.isInteractive()) return;
-				//XposedHelpers.log("VolumeMediaButtonsHook", "interceptKeyBeforeQueueing: KeyCode: " + keyEvent.getKeyCode() + " | Action: " + keyEvent.getAction() + " | RepeatCount: " + keyEvent.getRepeatCount()+ " | Flags: " + keyEvent.getFlags() + " | " + mPowerManager.isInteractive());
+				final boolean isUp = keycode == KeyEvent.KEYCODE_VOLUME_UP;
 				if (action == KeyEvent.ACTION_DOWN) {
+					if (isPowerPressed || (isUp ? isVolumeDownPressed : isVolumeUpPressed)) {
+						cancelVolumeMediaTimer();
+						cancelPowerFlashTimer();
+						volumeMediaChord = true;
+						return;
+					}
+					if (isUp ? isVolumeUpPressed : isVolumeDownPressed) {
+						param.returnAndSkip(0);
+						return;
+					}
+					if (isUp) isVolumeUpPressed = true; else isVolumeDownPressed = true;
 					isVolumePressed = true;
 					isVolumeLongPressed = false;
-
+					volumeMediaChord = false;
+					volumeMediaKey = keycode;
 					mHandler = (Handler)XposedHelpers.getObjectField(param.getThisObject(), "mHandler");
-
-					// Post only one delayed runnable that waits for long press timeout
-					if (mHandler != null && !isWaitingForVolumeLongPressed) {
-						mHandler.postDelayed(new Runnable() {
+					cancelVolumeMediaTimer();
+					if (mHandler != null) {
+						volumeMediaRunnable = new Runnable() {
 							public void run() {
-								if (isVolumePressed && GlobalActions.isMediaActionsAllowed(mContext)) {
-									isVolumeLongPressed = true;
-									switch (keyEvent.getKeyCode()) {
-										case KeyEvent.KEYCODE_VOLUME_UP:
-											int pref_mediaUp = MainModule.mPrefs.getStringAsInt("controls_volumemedia_up", 0);
-											if (pref_mediaUp == 0) break;
-											GlobalActions.sendDownUpKeyEvent(mContext, pref_mediaUp, true);
-											break;
-										case KeyEvent.KEYCODE_VOLUME_DOWN:
-											int pref_mediaDown = MainModule.mPrefs.getStringAsInt("controls_volumemedia_down", 0);
-											if (pref_mediaDown == 0) break;
-											GlobalActions.sendDownUpKeyEvent(mContext, pref_mediaDown, true);
-											break;
-										default:
-											break;
-									}
-								}
-								isVolumePressed = false;
+								volumeMediaRunnable = null;
 								isWaitingForVolumeLongPressed = false;
+								if (volumeMediaChord || isPowerPressed) return;
+								try {
+									boolean allowed = GlobalActions.isMediaActionsAllowed(mContext);
+									if (VolumeKey.media(mPowerManager.isInteractive(), allowed, volumeMediaChord, configuredAction)) {
+										isVolumeLongPressed = true;
+										GlobalActions.sendDownUpKeyEvent(mContext, configuredAction, true);
+									}
+								} catch (Throwable t) {
+									XposedHelpers.log(t);
+								}
 							}
-						}, ViewConfiguration.getLongPressTimeout());
-					}
-
-					isWaitingForVolumeLongPressed = true;
+						};
+						isWaitingForVolumeLongPressed = true;
+						mHandler.postDelayed(volumeMediaRunnable, ViewConfiguration.getLongPressTimeout());
+						}
 					param.returnAndSkip(0);
-				}
-				else if (action == KeyEvent.ACTION_UP) {
-					isVolumePressed = false;
-					// Kill all callbacks (removing only posted Runnable is not working... no idea)
-					if (mHandler != null) mHandler.removeCallbacksAndMessages(null);
-					if (!isVolumeLongPressed) {
-						AudioManager am = (AudioManager)mContext.getSystemService(Context.AUDIO_SERVICE);
-						TelecomManager tm = (TelecomManager)mContext.getSystemService(Context.TELECOM_SERVICE);
-						WakeLock mBroadcastWakeLock = (WakeLock)XposedHelpers.getObjectField(param.getThisObject(), "mBroadcastWakeLock");
-						int k = AudioManager.ADJUST_RAISE;
-						if (keycode != KeyEvent.KEYCODE_VOLUME_UP) k = AudioManager.ADJUST_LOWER;
-						mBroadcastWakeLock.acquire(5000);
-						// If music stream is playing, adjust its volume
-						if (am.isMusicActive()) am.adjustStreamVolume(AudioManager.STREAM_MUSIC, k, 0);
-						// If voice call is active while screen off by proximity sensor, adjust its volume
-						else if (tm.isInCall()) am.adjustStreamVolume(AudioManager.STREAM_VOICE_CALL, k, 0);
-						// If volume keys to wake option active, wake the device
-						else if (Settings.System.getInt(mContext.getContentResolver(), "volumekey_wake_screen", 0) == 1)
-						XposedHelpers.callMethod(mPowerManager, "wakeUp", SystemClock.uptimeMillis());
-						if (mBroadcastWakeLock.isHeld()) mBroadcastWakeLock.release();
+				} else if (action == KeyEvent.ACTION_UP) {
+					if (!(isUp ? isVolumeUpPressed : isVolumeDownPressed)) return;
+					cancelVolumeMediaTimer();
+					if (isUp) isVolumeUpPressed = false; else isVolumeDownPressed = false;
+					isVolumePressed = isVolumeUpPressed || isVolumeDownPressed;
+					boolean chord = volumeMediaChord || isPowerPressed;
+					boolean longPressed = isVolumeLongPressed && volumeMediaKey == keycode;
+					if (volumeMediaKey == keycode) isVolumeLongPressed = false;
+					if (chord) {
+						volumeMediaChord = false;
+						if (!isVolumePressed) volumeMediaKey = 0;
+						param.returnAndSkip(0);
+						return;
+					}
+					try {
+						if (!longPressed) {
+							AudioManager am = (AudioManager)mContext.getSystemService(Context.AUDIO_SERVICE);
+							TelecomManager tm = (TelecomManager)mContext.getSystemService(Context.TELECOM_SERVICE);
+							WakeLock mBroadcastWakeLock = (WakeLock)XposedHelpers.getObjectField(param.getThisObject(), "mBroadcastWakeLock");
+							int k = isUp ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER;
+							mBroadcastWakeLock.acquire(5000);
+							try {
+								if (am.isMusicActive()) am.adjustStreamVolume(AudioManager.STREAM_MUSIC, k, 0);
+								else if (tm.isInCall()) am.adjustStreamVolume(AudioManager.STREAM_VOICE_CALL, k, 0);
+								else if (Settings.System.getInt(mContext.getContentResolver(), "volumekey_wake_screen", 0) == 1)
+									XposedHelpers.callMethod(mPowerManager, "wakeUp", SystemClock.uptimeMillis());
+							} finally {
+								if (mBroadcastWakeLock.isHeld()) mBroadcastWakeLock.release();
+							}
+						}
+					} catch (Throwable t) {
+						XposedHelpers.log(t);
+					} finally {
+						if (!isVolumePressed) volumeMediaKey = 0;
 					}
 					param.returnAndSkip(0);
-					isWaitingForVolumeLongPressed = false;
 				}
 			}
 		});
@@ -277,26 +323,31 @@ public class Controls {
 			protected void before(final MethodHookParam param) throws Throwable {
 				InputMethodService ims = (InputMethodService)param.getThisObject();
 				int code = (int)param.getArgs()[0];
-				if ((code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) && ims.isInputViewShown()) {
-					String pkgName = Settings.Global.getString(ims.getContentResolver(), Helpers.modulePkg + ".foreground.package");
-					if (MainModule.mPrefs.getStringSet("controls_volumecursor_apps").contains(pkgName)) return;
-					boolean swapDir = MainModule.mPrefs.getBoolean("controls_volumecursor_reverse");
-					ims.sendDownUpKeyEvents(code == (swapDir ? KeyEvent.KEYCODE_VOLUME_DOWN : KeyEvent.KEYCODE_VOLUME_UP) ? KeyEvent.KEYCODE_DPAD_LEFT : KeyEvent.KEYCODE_DPAD_RIGHT);
-					param.returnAndSkip(true);
-				}
+				if (code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN) return;
+				String pkgName = Settings.Global.getString(ims.getContentResolver(), Helpers.modulePkg + ".foreground.package");
+				boolean excluded = MainModule.mPrefs.getStringSet("controls_volumecursor_apps").contains(pkgName);
+				boolean reverse = MainModule.mPrefs.getBoolean("controls_volumecursor_reverse");
+				int direction = VolumeKey.cursor(code == KeyEvent.KEYCODE_VOLUME_UP, reverse, ims.isInputViewShown(), excluded);
+				if (direction == 0) return;
+				ims.sendDownUpKeyEvents(direction < 0 ? KeyEvent.KEYCODE_DPAD_LEFT : KeyEvent.KEYCODE_DPAD_RIGHT);
+				Object paired = XposedHelpers.getAdditionalInstanceField(ims, "nuwaVolumeCursorPaired");
+				HashSet<Integer> keys = paired instanceof HashSet ? (HashSet<Integer>)paired : new HashSet<>();
+				keys.add(code);
+				XposedHelpers.setAdditionalInstanceField(ims, "nuwaVolumeCursorPaired", keys);
+				param.returnAndSkip(true);
 			}
 		});
-
 		ModuleHelper.findAndHookMethod("android.inputmethodservice.InputMethodService", lpparam.getClassLoader(), "onKeyUp", int.class, KeyEvent.class, new MethodHook() {
 			@Override
 			protected void before(final MethodHookParam param) throws Throwable {
 				InputMethodService ims = (InputMethodService)param.getThisObject();
 				int code = (int)param.getArgs()[0];
-				if ((code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) && ims.isInputViewShown()) {
-					String pkgName = Settings.Global.getString(ims.getContentResolver(), Helpers.modulePkg + ".foreground.package");
-					if (!MainModule.mPrefs.getStringSet("controls_volumecursor_apps").contains(pkgName))
-						param.returnAndSkip(true);
-				}
+				if (code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN) return;
+				Object paired = XposedHelpers.getAdditionalInstanceField(ims, "nuwaVolumeCursorPaired");
+				if (!(paired instanceof HashSet<?> keys)) return;
+				if (!keys.remove(code)) return;
+				if (keys.isEmpty()) XposedHelpers.removeAdditionalInstanceField(ims, "nuwaVolumeCursorPaired");
+				param.returnAndSkip(true);
 			}
 		});
 	}
@@ -740,10 +791,8 @@ public class Controls {
 					@Override
 					protected void before(MethodHookParam callback) {
 						String gesture = (String) callback.getArgs()[1];
-						String key;
-						if ("back_double_tap".equals(gesture)) key = "controls_gesture_double_backtap";
-						else if ("back_triple_tap".equals(gesture)) key = "controls_gesture_triple_backtap";
-						else return;
+						String key = ShortcutRule.actionKey(gesture);
+						if (key == null || !key.startsWith("controls_gesture_")) return;
 						if (MainModule.mPrefs.getInt(key + "_action", 1) <= 1) return;
 						Context context = (Context) XposedHelpers.getObjectField(callback.getThisObject(), "mContext");
 						if (GlobalActions.handleAction(context, key)) callback.returnAndSkip(true);
@@ -766,8 +815,11 @@ public class Controls {
 				}
 				else if (MainModule.mPrefs.getInt("controls_powerdt_action", 1) > 1 && doubleTapResons.contains(param.getArgs()[1])) {
 					Context mContext = (Context)XposedHelpers.getObjectField(param.getThisObject(), "mContext");
-					GlobalActions.handleAction(mContext, "controls_powerdt", true);
-					param.returnAndSkip(true);
+					TelecomManager tm = (TelecomManager)mContext.getSystemService(Context.TELECOM_SERVICE);
+					if (tm != null && tm.isInCall()) return;
+					if (isPowerPressed || isVolumePressed || isVolumeDownPressed || isVolumeUpPressed) return;
+					String key = ShortcutRule.actionKey("power_double_tap");
+					if (GlobalActions.handleAction(mContext, key, true)) param.returnAndSkip(true);
 				}
 			}
 		});
