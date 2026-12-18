@@ -1377,41 +1377,60 @@ public class Launcher {
     public static void RecentsBlurRatioHook(PackageReadyParam lpparam) {
         ClassLoader loader = lpparam.getClassLoader();
         Class<?> utilsClass = findClassIfExists("com.miui.home.launcher.common.BlurUtils", loader);
-        if (utilsClass == null) {
-            XposedHelpers.log("RecentsBlurRatioHook", "Cannot find blur utility class");
-            return;
-        }
-        Class<?> baseLauncher = findClassIfExists("com.miui.home.launcher.BaseLauncher", loader);
-        Class<?> launcherState = findClassIfExists("com.miui.home.launcher.LauncherState", loader);
         boolean installed = false;
-        if (baseLauncher != null && launcherState != null) {
-            Method enterRecents = XposedHelpers.findMethodExactIfExists(utilsClass, "fastBlurWhenEnterRecents",
-                    baseLauncher, launcherState, boolean.class);
-            if (enterRecents != null) {
-                XposedHelpers.moduleInst.hook(enterRecents).intercept(Launcher::withRecentsBlurScope);
+        if (utilsClass != null) {
+            Class<?> baseLauncher = findClassIfExists("com.miui.home.launcher.BaseLauncher", loader);
+            Class<?> launcherState = findClassIfExists("com.miui.home.launcher.LauncherState", loader);
+            if (baseLauncher != null && launcherState != null) {
+                Method enterRecents = XposedHelpers.findMethodExactIfExists(utilsClass, "fastBlurWhenEnterRecents",
+                        baseLauncher, launcherState, boolean.class);
+                if (enterRecents != null) {
+                    XposedHelpers.moduleInst.hook(enterRecents).intercept(Launcher::withRecentsBlurScope);
+                    installed = true;
+                }
+                Method resetTaskView = XposedHelpers.findMethodExactIfExists(utilsClass, "fastBlurWhenGestureResetTaskView",
+                        baseLauncher, boolean.class);
+                if (resetTaskView != null) {
+                    XposedHelpers.moduleInst.hook(resetTaskView).intercept(Launcher::withRecentsBlurScope);
+                    installed = true;
+                }
+            }
+            Method fastBlur = XposedHelpers.findMethodExactIfExists(utilsClass, "fastBlur",
+                    float.class, Window.class, boolean.class);
+            if (fastBlur != null) {
+                XposedHelpers.moduleInst.hook(fastBlur).intercept(Launcher::overrideRecentsFastBlur);
                 installed = true;
             }
-            Method resetTaskView = XposedHelpers.findMethodExactIfExists(utilsClass, "fastBlurWhenGestureResetTaskView",
-                    baseLauncher, boolean.class);
-            if (resetTaskView != null) {
-                XposedHelpers.moduleInst.hook(resetTaskView).intercept(Launcher::withRecentsBlurScope);
+            Method fastBlurTimed = XposedHelpers.findMethodExactIfExists(utilsClass, "fastBlur",
+                    float.class, Window.class, boolean.class, long.class);
+            if (fastBlurTimed != null) {
+                XposedHelpers.moduleInst.hook(fastBlurTimed).intercept(Launcher::overrideRecentsFastBlur);
                 installed = true;
             }
         }
-        Method fastBlur = XposedHelpers.findMethodExactIfExists(utilsClass, "fastBlur",
-                float.class, Window.class, boolean.class);
-        if (fastBlur != null) {
-            XposedHelpers.moduleInst.hook(fastBlur).intercept(Launcher::overrideRecentsFastBlur);
-            installed = true;
-        }
-        Method fastBlurTimed = XposedHelpers.findMethodExactIfExists(utilsClass, "fastBlur",
-                float.class, Window.class, boolean.class, long.class);
-        if (fastBlurTimed != null) {
-            XposedHelpers.moduleInst.hook(fastBlurTimed).intercept(Launcher::overrideRecentsFastBlur);
-            installed = true;
+        // HyperOS 2+/Android 15+ recents use the three-layer BlurView shipped by
+        // RecentBlurViewElement instead of common.BlurUtils.fastBlur. Scale the radius at the
+        // final BlurView.setBlurRadius call so the visible overview blur follows the setting.
+        Class<?> blurViewClass = findClassIfExists("com.miui.home.launcher.BlurView", loader);
+        if (blurViewClass != null) {
+            Method setBlurRadius = XposedHelpers.findMethodExactIfExists(blurViewClass, "setBlurRadius", int.class);
+            if (setBlurRadius != null) {
+                XposedHelpers.moduleInst.hook(setBlurRadius).intercept(Launcher::scaleRecentsBlurRadius);
+                installed = true;
+                XposedHelpers.log("Nuwa recents blur radius connected");
+            }
         }
         XposedHelpers.log(installed ? "Nuwa recents blur scope connected"
                 : "Nuwa recents blur scope unavailable");
+    }
+
+    private static Object scaleRecentsBlurRadius(XposedInterface.Chain chain) throws Throwable {
+        Object[] args = chain.getArgs().toArray();
+        if (args.length != 1 || !(args[0] instanceof Integer radius)) return chain.proceed();
+        int scaled = OverviewStyle.scaleRadius(radius, MainModule.mPrefs.getInt("system_recents_blur", 100));
+        if (scaled == radius) return chain.proceed();
+        args[0] = scaled;
+        return chain.proceed(args);
     }
 
     public static void CloseFolderOrDrawerOnLaunchShortcutMenuHook(PackageReadyParam lpparam) {

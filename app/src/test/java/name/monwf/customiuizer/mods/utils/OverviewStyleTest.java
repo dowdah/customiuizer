@@ -27,4 +27,16 @@ public class OverviewStyleTest {
         assertFalse(OverviewStyle.hide(false, true));
         assertFalse(OverviewStyle.hide(false, false));
     }
+
+    @Test
+    public void threeLayerBlurViewRadiusIsRecalculatedForEveryAnimationUpdate() {
+        assertEquals(120, OverviewStyle.scaleRadius(120, 100));
+        assertEquals(60, OverviewStyle.scaleRadius(120, 50));
+        assertEquals(0, OverviewStyle.scaleRadius(120, 0));
+        assertEquals(30, OverviewStyle.scaleRadius(120, 25));
+        assertEquals(120, OverviewStyle.scaleRadius(120, 120));
+        assertEquals(0, OverviewStyle.scaleRadius(0, 50));
+        assertEquals(0, OverviewStyle.scaleRadius(-5, 50));
+        assertEquals(61, OverviewStyle.scaleRadius(121, 50));
+    }
 }
