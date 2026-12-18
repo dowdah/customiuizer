@@ -1616,6 +1616,26 @@ public class Launcher {
         return WallpaperZoom.suppress(desktop, recents, !desktop && isRecentWallpaperRequest(request));
     }
 
+    private static Float wallpaperZoomOut(Object wallpaperParam) {
+        if (wallpaperParam == null) return null;
+        try {
+            Object zoom = XposedHelpers.callMethod(wallpaperParam, "getZoomOut");
+            return zoom instanceof Float value ? value : null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static Object homeWallpaperRequest(Object request) {
+        if (request == null) return null;
+        try {
+            Object companion = XposedHelpers.getStaticObjectField(request.getClass(), "Companion");
+            return XposedHelpers.callMethod(companion, "getHomeStateParams");
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     public static void DisableLauncherWallpaperScale(PackageReadyParam lpparam) {
         ClassLoader loader = lpparam.getClassLoader();
         Class<?> wallpaperParam = findClassIfExists("com.miui.home.recents.anim.WallpaperParam", loader);
@@ -1627,7 +1647,22 @@ public class Launcher {
             @Override
             protected void before(MethodHookParam param) {
                 Object request = param.getArgsCount() > 0 ? param.getArgs()[0] : null;
-                if (suppressWallpaperZoom(request)) param.returnAndSkip(null);
+                if (!suppressWallpaperZoom(request)) return;
+                boolean desktop = MainModule.mPrefs.getBoolean("launcher_disable_wallpaperscale");
+                boolean recents = MainModule.mPrefs.getBoolean("system_recents_disable_wallpaperscale");
+                boolean inOverview = !desktop && isRecentWallpaperRequest(request);
+                Object home = homeWallpaperRequest(request);
+                Float requestedZoom = wallpaperZoomOut(request);
+                Float homeZoom = wallpaperZoomOut(home);
+                if (home == null || requestedZoom == null || homeZoom == null) {
+                    param.returnAndSkip(null);
+                    return;
+                }
+                float target = WallpaperZoom.targetZoom(desktop, recents, inOverview, requestedZoom, homeZoom);
+                if (Math.abs(target - requestedZoom) < 0.0001f) return;
+                // Redirect suppressed zoom-ins to the HOME baseline instead of dropping the
+                // call, so an already enlarged wallpaper is restored and never stays stuck.
+                param.getArgs()[0] = home;
             }
         };
         int hooked = 0;

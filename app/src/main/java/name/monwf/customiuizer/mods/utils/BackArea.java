@@ -13,6 +13,15 @@ public final class BackArea {
         return scale(base, percent);
     }
 
+    /**
+     * MIUI's Notes compatibility branch replaces the native touch height with a fixed
+     * status-bar expansion. A non-default coverage must suspend that branch so the computed
+     * mGestureTouchHeight is actually consumed by GestureStubView.updateTouchRegion.
+     */
+    public static boolean overridesNativeExpansion(int percent) {
+        return percent != 60;
+    }
+
     private static int scale(int nativeValue, int percent) {
         if (nativeValue <= 0 || percent <= 0) return 0;
         return (int) Math.round(nativeValue * (percent / 100.0));

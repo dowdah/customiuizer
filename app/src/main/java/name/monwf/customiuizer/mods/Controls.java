@@ -613,6 +613,17 @@ public class Controls {
     public static void BackGestureAreaHeightHook(PackageReadyParam lpparam) {
         Class<?> gestureStubView = findClassIfExists("com.miui.home.recents.GestureStubView", lpparam.getClassLoader());
         if (gestureStubView == null) return;
+        boolean expansionHook = ModuleHelper.findAndHookMethodSilently(
+                "com.miui.launcher.utils.NotesGestureCompat", lpparam.getClassLoader(),
+                "supportsGestureHeightExpansion", new MethodHook() {
+                    @Override
+                    protected void before(MethodHookParam param) {
+                        if (BackArea.overridesNativeExpansion(
+                                MainModule.mPrefs.getInt("controls_fsg_coverage", 60))) {
+                            param.returnAndSkip(false);
+                        }
+                    }
+                });
         Method updateGestureTouchHeight = XposedHelpers.findMethodExactIfExists(gestureStubView, "updateGestureTouchHeight");
         if (updateGestureTouchHeight != null) {
             XposedHelpers.moduleInst.hook(updateGestureTouchHeight).intercept(chain -> {
@@ -626,6 +637,8 @@ public class Controls {
                         BackArea.height(screenWidth, screenHeight, rotation, pct));
                 return null;
             });
+            XposedHelpers.log("Nuwa back gesture height connected"
+                    + (expansionHook ? "" : " (native expansion hook unavailable)"));
             return;
         }
         ModuleHelper.findAndHookMethod(gestureStubView, "getGestureStubWindowParam", new MethodHook() {
@@ -645,6 +658,8 @@ public class Controls {
                 param.setResult(lp);
             }
         });
+        XposedHelpers.log("Nuwa back gesture height fallback connected"
+                + (expansionHook ? "" : " (native expansion hook unavailable)"));
     }
 
     public static void BackGestureAreaWidthHook(PackageReadyParam lpparam) {
