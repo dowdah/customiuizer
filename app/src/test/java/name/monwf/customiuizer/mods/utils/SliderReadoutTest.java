@@ -5,6 +5,9 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntSupplier;
+
 import org.junit.Test;
 
 public class SliderReadoutTest {
@@ -25,5 +28,24 @@ public class SliderReadoutTest {
         assertTrue(SliderReadout.owns(2, 2));
         assertFalse(SliderReadout.owns(0, 0));
         assertFalse(SliderReadout.owns(0, 1));
+    }
+
+    @Test
+    public void rangeIsResolvedOnlyForAnEnabledActiveReadout() {
+        AtomicInteger resolved = new AtomicInteger();
+        IntSupplier range = () -> {
+            resolved.incrementAndGet();
+            return 1023;
+        };
+        // Hook installation and unrelated BrightnessController callbacks have no visible
+        // readout, so they must never initialize/read the Android BrightnessUtils class.
+        assertNull(SliderReadout.activePercent(true, false, 500, range));
+        assertNull(SliderReadout.activePercent(false, true, 500, range));
+        assertNull(SliderReadout.activePercent(true, true, 500, null));
+        assertTrue(resolved.get() == 0);
+        assertEquals(Integer.valueOf(48), SliderReadout.activePercent(true, true, 500, range));
+        assertEquals(1, resolved.get());
+        assertEquals(Integer.valueOf(100), SliderReadout.activePercent(true, true, 2000, range));
+        assertNull(SliderReadout.activePercent(true, true, 500, () -> 0));
     }
 }

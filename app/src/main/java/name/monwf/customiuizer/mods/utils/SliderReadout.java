@@ -1,5 +1,7 @@
 package name.monwf.customiuizer.mods.utils;
 
+import java.util.function.IntSupplier;
+
 /** Pure rules for brightness percentage readouts and their drag-session ownership. */
 public final class SliderReadout {
     private SliderReadout() {}
@@ -12,5 +14,15 @@ public final class SliderReadout {
 
     public static boolean owns(long active, long event) {
         return active > 0L && active == event;
+    }
+
+    /**
+     * Resolves the brightness range only while a readout is actually showing for an enabled
+     * drag. The supplier must stay untouched during hook installation and unrelated updates.
+     */
+    public static Integer activePercent(boolean showPct, boolean activeReadout, int gamma,
+                                        IntSupplier maxGamma) {
+        if (!showPct || !activeReadout || maxGamma == null) return null;
+        return percent(gamma, maxGamma.getAsInt());
     }
 }

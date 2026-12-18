@@ -4218,31 +4218,34 @@ public class SystemUI {
     private static boolean hookBrightnessController(ClassLoader loader) {
         Class<?> controllerClass = findClassIfExists(
                 "com.android.systemui.controlcenter.policy.MiuiBrightnessController", loader);
-        Class<?> utilsClass = findClassIfExists(
-                "com.android.systemui.controlcenter.policy.BrightnessUtils", loader);
-        if (controllerClass == null || utilsClass == null) return false;
-        Object maxObject = ModuleHelper.getStaticObjectFieldSilently(utilsClass, "GAMMA_SPACE_MAX");
-        if (!(maxObject instanceof Integer maxGamma) || maxGamma <= 0) return false;
+        if (controllerClass == null) return false;
         boolean changed = ModuleHelper.hookAllMethodsSilently(controllerClass, "onChanged", new MethodHook() {
             @Override
             protected void after(MethodHookParam param) {
-                if (!MainModule.mPrefs.getBoolean("system_showpct")) return;
-                Object[] args = param.getArgs();
-                if (args.length != 5 || !(args[1] instanceof Boolean) || !(args[2] instanceof Boolean)
-                        || !(args[3] instanceof Integer gamma) || !(args[4] instanceof Boolean)) return;
-                if (param.getMember() instanceof Method method) {
-                    Class<?>[] types = method.getParameterTypes();
-                    if (types.length != 5 || (types[3] != int.class && types[3] != Integer.class)) return;
+                try {
+                    if (!MainModule.mPrefs.getBoolean("system_showpct")) return;
+                    Object[] args = param.getArgs();
+                    if (args.length != 5 || !(args[1] instanceof Boolean) || !(args[2] instanceof Boolean)
+                            || !(args[3] instanceof Integer gamma) || !(args[4] instanceof Boolean)) return;
+                    if (param.getMember() instanceof Method method) {
+                        Class<?>[] types = method.getParameterTypes();
+                        if (types.length != 5 || (types[3] != int.class && types[3] != Integer.class)) return;
+                    }
+                    BrightnessReadout current;
+                    synchronized (brightnessReadoutLock) {
+                        current = brightnessReadout;
+                    }
+                    // Never touch BrightnessUtils during hook installation: its static initializer
+                    // calls ActivityThread.currentApplication().getResources() and the Application
+                    // is still null while onPackageReady runs inside class-loader creation.
+                    Integer percent = SliderReadout.activePercent(true, current != null, gamma,
+                            () -> brightnessGammaMax(loader));
+                    if (percent == null || current == null) return;
+                    current.view.setText(percent + "%");
+                    current.view.setVisibility(View.VISIBLE);
+                } catch (Throwable t) {
+                    XposedHelpers.log("Brightness readout update unavailable: " + t.getClass().getSimpleName());
                 }
-                Integer percent = SliderReadout.percent(gamma, maxGamma);
-                if (percent == null) return;
-                BrightnessReadout current;
-                synchronized (brightnessReadoutLock) {
-                    current = brightnessReadout;
-                }
-                if (current == null) return;
-                current.view.setText(percent + "%");
-                current.view.setVisibility(View.VISIBLE);
             }
         });
         if (!changed) return false;
@@ -4257,6 +4260,23 @@ public class SystemUI {
             }
         });
         return true;
+    }
+
+    /**
+     * Reads the gamma range only from an onChanged callback while a readout is visible. At
+     * that point the host has already initialized BrightnessUtils and Application resources.
+     */
+    private static int brightnessGammaMax(ClassLoader loader) {
+        try {
+            Class<?> utilsClass = findClassIfExists(
+                    "com.android.systemui.controlcenter.policy.BrightnessUtils", loader);
+            if (utilsClass == null) return -1;
+            Object maxObject = XposedHelpers.getStaticObjectField(utilsClass, "GAMMA_SPACE_MAX");
+            return maxObject instanceof Integer maxGamma && maxGamma > 0 ? maxGamma : -1;
+        } catch (Throwable t) {
+            XposedHelpers.log("Brightness readout range unavailable: " + t.getClass().getSimpleName());
+            return -1;
+        }
     }
     public static void ShowVolumePctHook(ClassLoader pluginLoader) {
         Class<?> panelController = findClassIfExists("com.android.systemui.miui.volume.VolumePanelViewController", pluginLoader);
