@@ -2481,17 +2481,24 @@ public class SystemUI {
         }
     }
 
-    private static void setAdapterSpan(Object adapter, int cols) {
+    private static void setAdapterSpan(Object adapter, int totalSpan) {
         if (adapter == null) return;
-        XposedHelpers.setIntField(adapter, "span", cols);
+        XposedHelpers.setIntField(adapter, "span", totalSpan);
         Object layoutManager = XposedHelpers.getObjectField(adapter, "layoutManager");
-        if (layoutManager != null) XposedHelpers.callMethod(layoutManager, "setSpanCount", cols);
+        if (layoutManager != null) XposedHelpers.callMethod(layoutManager, "setSpanCount", totalSpan);
     }
 
     private static void installSystemCCGridHook(ClassLoader pluginLoader, int cols) {
         if (!canInstallSystemCCGrid(pluginLoader)) {
             throw new IllegalStateException("control center grid components incomplete");
         }
+        final int totalSpan = TileGrid.totalSpanCount(cols);
+        final int tileSpan = TileGrid.singleTileSpan(cols);
+        XposedHelpers.log("Nuwa CC grid spans columns=" + cols + " totalSpan=" + totalSpan
+                + " tileSpan=" + tileSpan
+                + " native1=" + TileGrid.preservedComponentSpan(cols, 1)
+                + " native2=" + TileGrid.preservedComponentSpan(cols, 2)
+                + " native4=" + TileGrid.preservedComponentSpan(cols, 4));
         iconScaleRatio = TileGrid.scale(cols);
         MethodHook updateIconSizeHook = new MethodHook() {
             @Override
@@ -2620,10 +2627,17 @@ public class SystemUI {
                     Object contentMap = XposedHelpers.getObjectField(adapter, "contentMap");
                     Object panelItem = XposedHelpers.callMethod(companion, "getItem", contentMap, param.getArgs()[0]);
                     if (panelItem == null) {
-                        param.returnAndSkip(cols);
+                        param.returnAndSkip(totalSpan);
                     }
                     else {
-                        param.returnAndSkip(XposedHelpers.callMethod(panelItem, "getSpanSize"));
+                        int nativeSpan = (int) XposedHelpers.callMethod(panelItem, "getSpanSize");
+                        int itemType = -1;
+                        try {
+                            Object type = XposedHelpers.callMethod(panelItem, "getType");
+                            if (type instanceof Integer value) itemType = value;
+                        } catch (Throwable ignored) {
+                        }
+                        param.returnAndSkip(TileGrid.effectiveSpan(cols, itemType, nativeSpan));
                     }
                 }
             }
@@ -2633,7 +2647,7 @@ public class SystemUI {
                 pluginLoader, "updateSpanCount", new MethodHook() {
                     @Override
                     protected void before(MethodHookParam param) throws Throwable {
-                        setAdapterSpan(param.getThisObject(), cols);
+                        setAdapterSpan(param.getThisObject(), totalSpan);
                         param.returnAndSkip(null);
                     }
                 });
@@ -2646,7 +2660,7 @@ public class SystemUI {
                 for (Object adapter : new Object[] {leftAdapter, rightAdapter}) {
                     if (adapter == null || adapter == ModuleHelper.NOT_EXIST_SYMBOL) continue;
                     XposedHelpers.setAdditionalInstanceField(adapter, "leftAdapter", true);
-                    setAdapterSpan(adapter, cols);
+                    setAdapterSpan(adapter, totalSpan);
                 }
                 Object leftLayoutManager = XposedHelpers.getObjectField(leftAdapter, "layoutManager");
                 Object spanSizeLookup = XposedHelpers.callMethod(leftLayoutManager, "getSpanSizeLookup");
@@ -2660,7 +2674,7 @@ public class SystemUI {
         MethodHook columnsReplaceHook = new MethodHook() {
             @Override
             protected void before(MethodHookParam param) throws Throwable {
-                param.returnAndSkip(cols);
+                param.returnAndSkip(totalSpan);
             }
         };
         ModuleHelper.findAndHookMethod("miui.systemui.controlcenter.panel.main.header.HeaderSpaceController", pluginLoader, "getSpanSize", columnsReplaceHook);
