@@ -31,6 +31,7 @@ import android.os.Environment;
 import android.os.IBinder;
 import android.os.PowerManager.WakeLock;
 import android.os.VibrationEffect;
+import android.os.VibrationAttributes;
 import android.os.Vibrator;
 import android.text.Spannable;
 import android.text.SpannableStringBuilder;
@@ -70,6 +71,7 @@ import name.monwf.customiuizer.BuildConfig;
 import name.monwf.customiuizer.PrefsProvider;
 import name.monwf.customiuizer.R;
 import name.monwf.customiuizer.mods.utils.XposedHelpers;
+import name.monwf.customiuizer.mods.utils.TileAction;
 import name.monwf.customiuizer.prefs.PreferenceCategoryEx;
 
 @SuppressWarnings("WeakerAccess")
@@ -721,6 +723,38 @@ public class Helpers {
         if (context == null) return;
         HapticFeedbackUtil mHapticFeedbackUtil = new HapticFeedbackUtil(context, false);
         mHapticFeedbackUtil.performHapticFeedback(isStrong ? HapticFeedbackConstants.LONG_PRESS : HapticFeedbackConstants.VIRTUAL_KEY, ignoreOff);
+    }
+
+    /**
+     * Quick-tile custom haptics: one explicit predefined effect, with the actual strength reason
+     * understood by MIUI's vibrator service. ignoreOff attaches the framework bypass flag so the
+     * effect is still delivered when system haptic_feedback_enabled is off.
+     */
+    public static boolean performTileVibration(Context context, int action, boolean ignoreOff) {
+        if (context == null) return false;
+        int effectId = TileAction.hapticEffectId(action);
+        String reason = TileAction.hapticReason(action);
+        if (effectId < 0 || reason == null) return false;
+        Vibrator vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+        if (vibrator == null || !vibrator.hasVibrator()) return false;
+        int flags = TileAction.hapticAttributeFlags(ignoreOff);
+        try {
+            VibrationEffect effect = VibrationEffect.createPredefined(effectId);
+            VibrationAttributes attributes = new VibrationAttributes.Builder()
+                    .setUsage(VibrationAttributes.USAGE_TOUCH)
+                    .setFlags(flags, TileAction.FLAG_BYPASS_USER_VIBRATION_INTENSITY_OFF)
+                    .build();
+            XposedHelpers.callMethod(vibrator, "vibrate", effect, attributes, reason);
+            XposedHelpers.log("Nuwa tile haptic action=" + action + " effectId=" + effectId
+                    + " intensity=" + TileAction.hapticIntensity(action) + " ignoreOff=" + ignoreOff
+                    + " attrsFlags=" + flags + " attrsUsage=18 vibrator=" + vibrator.getClass().getSimpleName()
+                    + " reason=" + reason);
+            return true;
+        } catch (Throwable t) {
+            XposedHelpers.log("Nuwa tile haptic failed action=" + action + " effectId=" + effectId
+                    + " ignoreOff=" + ignoreOff + " error=" + t.getClass().getSimpleName());
+            return false;
+        }
     }
 
     public static void performCustomVibration(Context context, int vibration, String ownPattern) {

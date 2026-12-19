@@ -2196,6 +2196,75 @@ public class SystemUI {
         if (MainModule.mPrefs.getBoolean("system_cc_collapse_after_clicked")) {
             CollpaseCCAfterStopSlideHook(pluginLoader);
         }
+        if (MainModule.mPrefs.getStringAsInt("system_qshaptics", 1) > 1) {
+            QSHapticNativeClickHook(pluginLoader);
+        }
+    }
+
+    private static final ThreadLocal<Integer> tileClickHapticDepth = new ThreadLocal<Integer>() {
+        @Override protected Integer initialValue() { return 0; }
+    };
+
+    /** True only while a native QS tile click call site (which normally posts the POP) is running. */
+    public static boolean isNativeTileClickHapticScope() {
+        return tileClickHapticDepth.get() > 0;
+    }
+
+    /**
+     * Custom light/strong modes replace the native tile POP instead of racing it. Keep the
+     * suppression scoped to native tile click call sites so brightness/media/device-control
+     * haptics that also use HapticFeedbackImpl.postClick() or click() stay unchanged.
+     */
+    public static void QSHapticNativeClickHook(ClassLoader pluginLoader) {
+        installPanelFeature(pluginLoader, "qs-haptic-native-click", () -> {
+            MethodHook tileClickScope = new MethodHook() {
+                @Override
+                protected void before(MethodHookParam param) {
+                    tileClickHapticDepth.set(tileClickHapticDepth.get() + 1);
+                }
+
+                @Override
+                protected void after(MethodHookParam param) {
+                    int depth = tileClickHapticDepth.get() - 1;
+                    if (depth <= 0) tileClickHapticDepth.remove();
+                    else tileClickHapticDepth.set(depth);
+                }
+            };
+            boolean mainScope = ModuleHelper.findAndHookMethodSilently(
+                    "miui.systemui.controlcenter.panel.main.qs.QSRecord$clickAction$1", pluginLoader,
+                    "invoke", View.class, tileClickScope);
+            boolean secondaryScope = ModuleHelper.findAndHookMethodSilently(
+                    "miui.systemui.controlcenter.panel.secondary.brightness.BrightnessPanelTilesDelegate",
+                    pluginLoader, "onClickInternal", "com.android.systemui.plugins.qs.QSTile",
+                    "miui.systemui.controlcenter.qs.tileview.QSTileItemView", new MethodHook() {
+                        @Override
+                        protected void before(MethodHookParam param) {
+                            tileClickHapticDepth.set(tileClickHapticDepth.get() + 1);
+                        }
+
+                        @Override
+                        protected void after(MethodHookParam param) {
+                            int depth = tileClickHapticDepth.get() - 1;
+                            if (depth <= 0) tileClickHapticDepth.remove();
+                            else tileClickHapticDepth.set(depth);
+                        }
+                    });
+            boolean postHooked = ModuleHelper.findAndHookMethodSilently(
+                    "miui.systemui.util.HapticFeedbackImpl", pluginLoader, "postClick", new MethodHook() {
+                        @Override
+                        protected void before(MethodHookParam param) {
+                            int mode = MainModule.mPrefs.getStringAsInt("system_qshaptics", 1);
+                            if (mode > 1 && isNativeTileClickHapticScope()) {
+                                param.returnAndSkip(null);
+                                XposedHelpers.log("Nuwa tile haptic native postClick suppressed mode=" + mode);
+                            }
+                        }
+                    });
+            if (!mainScope || !secondaryScope || !postHooked) {
+                throw new IllegalStateException("Native tile click haptic scope hooks unavailable");
+            }
+            XposedHelpers.log("Nuwa tile haptic native tile-click POP replaced in custom modes");
+        });
     }
 
     public static void CCCarrierAndStepsHook(PackageReadyParam lpparam) {

@@ -1722,6 +1722,7 @@ public class System {
             @Override
             protected void after(final MethodHookParam param) throws Throwable {
                 try {
+                    if (!SystemUI.isNativeTileClickHapticScope()) return;
                     Object mState = XposedHelpers.callMethod(param.getThisObject(), "getState");
                     int state = mState == null ? 0 : XposedHelpers.getIntField(mState, "state");
                     Context mContext = (Context) XposedHelpers.getObjectField(param.getThisObject(), "mContext");
@@ -1731,10 +1732,13 @@ public class System {
                     boolean systemOn = Settings.System.getInt(mContext.getContentResolver(),
                             "haptic_feedback_enabled", 1) != 0;
                     int action = TileAction.haptic(mode, state, systemOn, ignoreSystem);
-                    if (action == 2) {
-                        Helpers.performLightVibration(mContext, ignoreSystem);
-                    } else if (action == 3) {
-                        Helpers.performStrongVibration(mContext, ignoreSystem);
+                    boolean restricted = false;
+                    try {
+                        restricted = XposedHelpers.getBooleanField(mState, "isRestricted");
+                    } catch (Throwable ignored) {
+                    }
+                    if (!restricted && (action == 2 || action == 3)) {
+                        Helpers.performTileVibration(mContext, action, ignoreSystem);
                     }
                 } catch (Throwable t) {
                     XposedHelpers.log("Quick tile haptic: " + t.getClass().getSimpleName());
