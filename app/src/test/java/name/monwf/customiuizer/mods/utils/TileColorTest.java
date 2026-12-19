@@ -1,6 +1,8 @@
 package name.monwf.customiuizer.mods.utils;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -44,5 +46,16 @@ public class TileColorTest {
         assertEquals(0xff000000, primary);
         assertEquals(0x80000000, TileColor.secondaryText(primary));
         assertEquals(0x80ffffff, TileColor.secondaryText(0xffffffff));
+    }
+
+    @Test
+    public void onlyEnabledNormalTilesUseSolidSrcOverBackground() {
+        assertTrue(TileColor.colorEnabledTileBackground(false, false, 2, false));
+        assertFalse(TileColor.colorEnabledTileBackground(true, false, 2, false));
+        assertFalse(TileColor.colorEnabledTileBackground(false, true, 2, false));
+        assertFalse(TileColor.colorEnabledTileBackground(false, false, 1, false));
+        assertFalse(TileColor.colorEnabledTileBackground(false, false, 0, false));
+        assertFalse(TileColor.colorEnabledTileBackground(false, false, 2, true));
+        assertArrayEquals(new int[] { 0xffd500ff, 3 }, TileColor.solidBlendConfig(0xffd500ff));
     }
 }

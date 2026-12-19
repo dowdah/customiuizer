@@ -5,6 +5,7 @@ public final class TileColor {
     public static final int BLACK = 0xff000000;
     public static final int WHITE = 0xffffffff;
     public static final int NATIVE_CARD_ENABLED = 0xebffffff;
+    public static final int BLEND_SRC_OVER = 3;
 
     private TileColor() {}
 
@@ -65,5 +66,15 @@ public final class TileColor {
 
     public static String hex(int color) {
         return String.format("#%08X", argb(color));
+    }
+
+    /** Only ordinary, enabled, non-card, non-restricted tiles get the custom background. */
+    public static boolean colorEnabledTileBackground(boolean card, boolean detail, int state, boolean restricted) {
+        return !card && !detail && state == 2 && !restricted;
+    }
+
+    /** Single solid color drawn with SRC_OVER for MiBlur/MiBlend background config. */
+    public static int[] solidBlendConfig(int color) {
+        return new int[] { argb(color), BLEND_SRC_OVER };
     }
 }

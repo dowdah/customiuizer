@@ -2805,6 +2805,50 @@ public class SystemUI {
         }
     }
 
+    private static boolean isEnabledNormalTile(Object host, Object state) {
+        if (host == null || state == null) return false;
+        boolean card = XposedHelpers.getBooleanField(host, "card");
+        boolean detail = XposedHelpers.getBooleanField(host, "isDetailTile");
+        int tileState = XposedHelpers.getIntField(state, "state");
+        boolean restricted = false;
+        try {
+            restricted = XposedHelpers.getBooleanField(state, "isRestricted");
+        } catch (Throwable ignored) {
+        }
+        return TileColor.colorEnabledTileBackground(card, detail, tileState, restricted);
+    }
+
+    private static void logTileBackgroundOnce(Object host, String key, String message) {
+        if (!(host instanceof View view)) return;
+        if (Boolean.TRUE.equals(ModuleHelper.getViewInfo(view, key))) return;
+        ModuleHelper.setViewInfo(view, key, true);
+        XposedHelpers.log(message);
+    }
+
+    /**
+     * Without background blur the plugin paints the tile circle through MiBlur background blend
+     * colors on the inner ImageView (applyBlendColor/setIconProgress), not through enabledBg.
+     * Replace that consumed config with a single solid SRC_OVER color for enabled normal tiles.
+     */
+    private static void tintEnabledTileBlend(Object host, Object state, int color, String path) {
+        try {
+            if (!isEnabledNormalTile(host, state)) return;
+            Object icon = XposedHelpers.getObjectField(host, "icon");
+            if (!(icon instanceof View iconView)) return;
+            Class<?> compat = XposedHelpers.findClassIfExists(
+                    "miui.systemui.util.MiBlurCompat", iconView.getClass().getClassLoader());
+            if (compat == null) return;
+            XposedHelpers.callStaticMethod(compat, "setMiBackgroundBlendColors", iconView,
+                    TileColor.solidBlendConfig(color));
+            logTileBackgroundOnce(host, "ccBlendTintLogged", "Nuwa CC bg blend applied path=" + path
+                    + " state=2 icon=" + iconView.getClass().getSimpleName()
+                    + " blendMode=" + TileColor.BLEND_SRC_OVER + " color=" + TileColor.hex(color));
+        } catch (Throwable t) {
+            logTileBackgroundOnce(host, "ccBlendTintFailLogged", "Nuwa CC bg blend failed path=" + path
+                    + " error=" + t.getClass().getSimpleName());
+        }
+    }
+
     public static void CCTileColorHook(ClassLoader pluginLoader) {
         int customColor = TileColor.argb(MainModule.mPrefs.getInt("system_cc_tile_enabled_color_custom", 0xff277af7));
         MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_enabled_color", customColor);
@@ -2832,9 +2876,78 @@ public class SystemUI {
                     new MethodHook() {
                         @Override
                         protected void after(MethodHookParam param) {
-                            if (!XposedHelpers.getBooleanField(param.getThisObject(), "card")) {
-                                tintTileBackground(param.getResult(), customColor);
+                            Object host = param.getThisObject();
+                            Object state = param.getArgs().length > 0 ? param.getArgs()[0] : null;
+                            if (isEnabledNormalTile(host, state)) {
+                                Object drawable = param.getResult();
+                                tintTileBackground(drawable, customColor);
+                                logTileBackgroundOnce(host, "ccActiveBgLogged", "Nuwa CC bg active drawable class="
+                                        + (drawable == null ? "null" : drawable.getClass().getName())
+                                        + " gradient=" + (drawable instanceof GradientDrawable)
+                                        + " color=" + TileColor.hex(customColor));
                             }
+                        }
+                    });
+            boolean drawableHooked = ModuleHelper.findAndHookMethodSilently(
+                    "miui.systemui.controlcenter.qs.tileview.QSTileItemIconView", pluginLoader,
+                    "getBackgroundDrawable", "com.android.systemui.plugins.qs.QSTile$State",
+                    new MethodHook() {
+                        @Override
+                        protected void after(MethodHookParam param) {
+                            Object host = param.getThisObject();
+                            Object state = param.getArgs().length > 0 ? param.getArgs()[0] : null;
+                            if (isEnabledNormalTile(host, state)) {
+                                Object drawable = param.getResult();
+                                tintTileBackground(drawable, customColor);
+                                logTileBackgroundOnce(host, "ccBgDrawableLogged", "Nuwa CC bg drawable path class="
+                                        + (drawable == null ? "null" : drawable.getClass().getName())
+                                        + " gradient=" + (drawable instanceof GradientDrawable)
+                                        + " color=" + TileColor.hex(customColor));
+                            }
+                        }
+                    });
+            boolean blendHooked = ModuleHelper.findAndHookMethodSilently(
+                    "miui.systemui.controlcenter.qs.tileview.QSTileItemIconView", pluginLoader,
+                    "applyBlendColor", "com.android.systemui.plugins.qs.QSTile$State", boolean.class,
+                    new MethodHook() {
+                        @Override
+                        protected void after(MethodHookParam param) {
+                            Object state = param.getArgs().length > 0 ? param.getArgs()[0] : null;
+                            tintEnabledTileBlend(param.getThisObject(), state, customColor, "applyBlendColor");
+                        }
+                    });
+            boolean progressHooked = ModuleHelper.findAndHookMethodSilently(
+                    "miui.systemui.controlcenter.qs.tileview.QSTileItemIconView", pluginLoader,
+                    "setIconProgress", float.class, new MethodHook() {
+                        @Override
+                        protected void after(MethodHookParam param) {
+                            Object host = param.getThisObject();
+                            try {
+                                Object state = XposedHelpers.getObjectField(host, "state");
+                                tintEnabledTileBlend(host, state, customColor, "setIconProgress");
+                            } catch (Throwable t) {
+                                logTileBackgroundOnce(host, "ccBlendTintFailLogged",
+                                        "Nuwa CC bg blend failed path=setIconProgress error="
+                                                + t.getClass().getSimpleName());
+                            }
+                        }
+                    });
+            boolean updateHooked = ModuleHelper.findAndHookMethodSilently(
+                    "miui.systemui.controlcenter.qs.tileview.QSTileItemIconView", pluginLoader,
+                    "updateIconInternal", "com.android.systemui.plugins.qs.QSTile$State",
+                    boolean.class, boolean.class, boolean.class, boolean.class,
+                    new MethodHook() {
+                        @Override
+                        protected void after(MethodHookParam param) {
+                            Object host = param.getThisObject();
+                            Object state = param.getArgs().length > 0 ? param.getArgs()[0] : null;
+                            if (!isEnabledNormalTile(host, state)) return;
+                            Object enabledBg = ModuleHelper.getObjectFieldSilently(host, "enabledBg");
+                            tintTileBackground(enabledBg, customColor);
+                            tintEnabledTileBlend(host, state, customColor, "updateIconInternal");
+                            logTileBackgroundOnce(host, "ccUpdateBgLogged", "Nuwa CC bg updateIconInternal field="
+                                    + (enabledBg == null ? "null" : enabledBg.getClass().getName())
+                                    + " blend=" + TileColor.hex(customColor));
                         }
                     });
             boolean iconHooked = ModuleHelper.findAndHookMethodSilently(
@@ -2846,7 +2959,8 @@ public class SystemUI {
                             setEnabledTileIconColor(param.getThisObject(), compactCard ? cardIconColor : iconColor);
                         }
                     });
-            if (!bgHooked || !iconHooked) {
+            if (!bgHooked || !drawableHooked || !blendHooked || !progressHooked
+                    || !updateHooked || !iconHooked) {
                 throw new IllegalStateException("QSTileItemIconView color hooks unavailable");
             }
         });
