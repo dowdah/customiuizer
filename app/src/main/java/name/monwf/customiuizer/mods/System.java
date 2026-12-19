@@ -2527,7 +2527,291 @@ public class System {
             parent.removeView(host);
         }
     }
+    private static AudioVisualizer activeAudioViz;
+    private static ViewGroup activeAudioVizHost;
+    private static MediaController activeMediaController;
+    private static boolean activeVizKeyguardShowing;
+    private static boolean activeVizPanelExpanded;
+    private static boolean activeVizScreenOn;
+    private static boolean activeVizDozing;
+    private static boolean activeVizScreenHooksInstalled;
+
+    private static void logVisualizer(String message) {
+        try {
+            android.util.Log.e("ButianVisualizer", "ButianVisualizer " + message);
+        } catch (Throwable ignored) {
+        }
+        try {
+            XposedHelpers.log("ButianVisualizer " + message);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void disposeActiveAudioVisualizer() {
+        AudioVisualizer old = activeAudioViz;
+        activeAudioViz = null;
+        activeMediaController = null;
+        if (old != null) {
+            try {
+                old.dispose();
+            } catch (Throwable t) {
+                logVisualizer("dispose error=" + t.getClass().getName() + ":" + t.getMessage());
+            }
+        }
+        ViewGroup host = activeAudioVizHost;
+        activeAudioVizHost = null;
+        if (host != null && host.getParent() instanceof ViewGroup parent) {
+            try {
+                parent.removeView(host);
+            } catch (Throwable t) {
+                logVisualizer("remove host error=" + t.getClass().getName() + ":" + t.getMessage());
+            }
+        }
+    }
+
+    private static void updateActiveAudioVisualizerState(Context context) {
+        AudioVisualizer visualizer = activeAudioViz;
+        if (visualizer == null || context == null) return;
+        try {
+            visualizer.updateScreenOn(activeVizScreenOn && !activeVizDozing);
+            AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            boolean musicActive = am != null && am.isMusicActive();
+            PlaybackState state = activeMediaController == null ? null : activeMediaController.getPlaybackState();
+            boolean controllerPlaying = state != null && state.getState() == PlaybackState.STATE_PLAYING;
+            visualizer.updatePlaybackState(musicActive, controllerPlaying,
+                    activeVizKeyguardShowing, activeVizPanelExpanded);
+        } catch (Throwable t) {
+            logVisualizer("state update error=" + t.getClass().getName() + ":" + t.getMessage());
+        }
+    }
+
+    private static void attachActiveAudioVisualizer(FrameLayout panel) {
+        if (panel == null) return;
+        if (activeAudioVizHost != null && activeAudioVizHost.getParent() == panel) {
+            updateActiveAudioVisualizerState(panel.getContext());
+            return;
+        }
+        disposeActiveAudioVisualizer();
+        try {
+            Context context = panel.getContext();
+            FrameLayout host = new FrameLayout(context);
+            host.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+            AudioVisualizer visualizer = new AudioVisualizer(context);
+            activeAudioViz = visualizer;
+            activeAudioVizHost = host;
+            visualizer.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT, Gravity.BOTTOM));
+            visualizer.setClickable(false);
+            host.addView(visualizer);
+            host.setClickable(false);
+            int themeBackgroundId = context.getResources().getIdentifier(
+                    "keyguard_background_layer", "id", "com.android.systemui");
+            View themeBackground = themeBackgroundId == 0 ? null : panel.findViewById(themeBackgroundId);
+            int order = 0;
+            if (themeBackground != null) order = Math.max(order, panel.indexOfChild(themeBackground));
+            panel.addView(host, Math.min(order + 1, panel.getChildCount()));
+            logVisualizer("host attached panel=" + panel.getClass().getName()
+                    + " childIndex=" + panel.indexOfChild(host) + " childCount=" + panel.getChildCount());
+            updateActiveAudioVisualizerState(context);
+        } catch (Throwable t) {
+            disposeActiveAudioVisualizer();
+            logVisualizer("host attach error=" + t.getClass().getName() + ":" + t.getMessage());
+        }
+    }
+
+    private static void refreshActiveAudioVisualizerFromManager(Object manager, Context context) {
+        AudioVisualizer visualizer = activeAudioViz;
+        if (visualizer == null || manager == null || manager == ModuleHelper.NOT_EXIST_SYMBOL) return;
+        try {
+            Object controller = ModuleHelper.getObjectFieldSilently(manager, "mMediaController");
+            if (controller instanceof MediaController) activeMediaController = (MediaController) controller;
+            Object rawMetadata = ModuleHelper.getObjectFieldSilently(manager, "mMediaMetadata");
+            MediaMetadata metadata = rawMetadata instanceof MediaMetadata ? (MediaMetadata) rawMetadata : null;
+            Bitmap art = null;
+            if (metadata != null) {
+                art = metadata.getBitmap(MediaMetadata.METADATA_KEY_ART);
+                if (art == null) art = metadata.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
+                if (art == null) art = metadata.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
+            }
+            if (art == null && context != null) {
+                WallpaperManager wallpaperMgr = WallpaperManager.getInstance(context);
+                @SuppressLint("MissingPermission") Drawable wallpaperDrawable = wallpaperMgr.getDrawable();
+                if (wallpaperDrawable instanceof BitmapDrawable) {
+                    art = ((BitmapDrawable) wallpaperDrawable).getBitmap();
+                }
+            }
+            updateActiveAudioVisualizerState(context);
+            visualizer.updateMusicArt(art);
+        } catch (Throwable t) {
+            logVisualizer("media refresh error=" + t.getClass().getName() + ":" + t.getMessage());
+        }
+    }
+
     public static void AudioVisualizerHook(PackageReadyParam lpparam) {
+        ClassLoader loader = lpparam.getClassLoader();
+        boolean startHooked = ModuleHelper.findAndHookMethodSilently("com.android.systemui.statusbar.phone.CentralSurfacesImpl",
+                loader, "start", new MethodHook() {
+                    @Override
+                    protected void after(MethodHookParam param) throws Throwable {
+                        try {
+                            Object central = param.getThisObject();
+                            Context context = (Context) XposedHelpers.getObjectField(central, "mContext");
+                            PowerManager powerManager = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+                            activeVizScreenOn = powerManager == null || powerManager.isInteractive();
+                            Object dozing = ModuleHelper.getObjectFieldSilently(central, "mDozing");
+                            activeVizDozing = dozing instanceof Boolean && (Boolean) dozing;
+                            Object keyguard = ModuleHelper.getObjectFieldSilently(central, "mKeyguardStateController");
+                            if (keyguard != null && keyguard != ModuleHelper.NOT_EXIST_SYMBOL) {
+                                Object showing = ModuleHelper.getObjectFieldSilently(keyguard, "mShowing");
+                                if (showing instanceof Boolean) activeVizKeyguardShowing = (Boolean) showing;
+                            }
+                            Object shade = ModuleHelper.getObjectFieldSilently(central, "mShadeSurface");
+                            if (shade != null && shade != ModuleHelper.NOT_EXIST_SYMBOL) {
+                                Object expanded = ModuleHelper.callMethodSilently(shade, "isPanelExpanded$1");
+                                if (expanded instanceof Boolean) activeVizPanelExpanded = (Boolean) expanded;
+                                Object panel = ModuleHelper.getObjectFieldSilently(shade, "mView");
+                                if (panel instanceof FrameLayout panelView) {
+                                    panelView.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                                        @Override
+                                        public void onViewAttachedToWindow(View v) {
+                                            if (v instanceof FrameLayout attached) attachActiveAudioVisualizer(attached);
+                                        }
+
+                                        @Override
+                                        public void onViewDetachedFromWindow(View v) {
+                                            if (activeAudioVizHost != null && activeAudioVizHost.getParent() == v) {
+                                                disposeActiveAudioVisualizer();
+                                                logVisualizer("host detached panel=" + v.getClass().getName());
+                                            }
+                                        }
+                                    });
+                                    attachActiveAudioVisualizer(panelView);
+                                    Object mediaManager = ModuleHelper.getObjectFieldSilently(central, "mMediaManager");
+                                    refreshActiveAudioVisualizerFromManager(mediaManager, context);
+                                } else {
+                                    logVisualizer("attach failed panel=" + (panel == null ? "null" : panel.getClass().getName()));
+                                }
+                            } else {
+                                logVisualizer("attach failed mShadeSurface unavailable");
+                            }
+                            logVisualizer("start screenOn=" + activeVizScreenOn + " dozing=" + activeVizDozing
+                                    + " keyguard=" + activeVizKeyguardShowing + " expanded=" + activeVizPanelExpanded
+                                    + " audioViz=" + (activeAudioViz != null));
+                        } catch (Throwable t) {
+                            logVisualizer("start attach error=" + t.getClass().getName() + ":" + t.getMessage());
+                        }
+                        if (!activeVizScreenHooksInstalled) {
+                            try {
+                                Object observer = ModuleHelper.getObjectFieldSilently(param.getThisObject(), "mScreenObserver");
+                                if (observer != null && observer != ModuleHelper.NOT_EXIST_SYMBOL) {
+                                    Class<?> observerClass = observer.getClass();
+                                    boolean offHooked = ModuleHelper.findAndHookMethodSilently(observerClass, "onScreenTurnedOff",
+                                            new MethodHook() {
+                                                @Override
+                                                protected void after(MethodHookParam hook) {
+                                                    activeVizScreenOn = false;
+                                                    Context context = activeAudioViz == null ? null : activeAudioViz.getContext();
+                                                    updateActiveAudioVisualizerState(context);
+                                                }
+                                            });
+                                    boolean onHooked = ModuleHelper.findAndHookMethodSilently(observerClass, "onScreenTurnedOn",
+                                            new MethodHook() {
+                                                @Override
+                                                protected void after(MethodHookParam hook) {
+                                                    activeVizScreenOn = true;
+                                                    Context context = activeAudioViz == null ? null : activeAudioViz.getContext();
+                                                    updateActiveAudioVisualizerState(context);
+                                                }
+                                            });
+                                    activeVizScreenHooksInstalled = offHooked || onHooked;
+                                    logVisualizer("screen observer class=" + observerClass.getName()
+                                            + " offHooked=" + offHooked + " onHooked=" + onHooked);
+                                } else {
+                                    logVisualizer("screen observer unavailable");
+                                }
+                            } catch (Throwable t) {
+                                logVisualizer("screen observer hook error=" + t.getClass().getName() + ":" + t.getMessage());
+                            }
+                        }
+                    }
+                });
+        logVisualizer("hook CentralSurfacesImpl.start=" + startHooked);
+        boolean dozeHooked = ModuleHelper.findAndHookMethodSilently("com.android.systemui.statusbar.phone.CentralSurfacesImpl",
+                loader, "updateDozingState", new MethodHook() {
+                    @Override
+                    protected void after(MethodHookParam param) {
+                        try {
+                            activeVizDozing = XposedHelpers.getBooleanField(param.getThisObject(), "mDozing");
+                            if (activeAudioViz != null) {
+                                updateActiveAudioVisualizerState((Context) XposedHelpers.getObjectField(param.getThisObject(), "mContext"));
+                            }
+                        } catch (Throwable t) {
+                            logVisualizer("doze update error=" + t.getClass().getName() + ":" + t.getMessage());
+                        }
+                    }
+                });
+        logVisualizer("hook CentralSurfacesImpl.updateDozingState=" + dozeHooked);
+        boolean keyguardHooked = ModuleHelper.findAndHookMethodSilently(
+                "com.android.systemui.statusbar.policy.KeyguardStateControllerImpl", loader,
+                "notifyKeyguardState", boolean.class, boolean.class, new MethodHook() {
+                    @Override
+                    protected void after(MethodHookParam param) {
+                        try {
+                            boolean showing = (Boolean) param.getArgs()[0];
+                            if (activeVizKeyguardShowing != showing) {
+                                activeVizKeyguardShowing = showing;
+                                activeVizPanelExpanded = false;
+                                updateActiveAudioVisualizerState((Context) XposedHelpers.getObjectField(param.getThisObject(), "mContext"));
+                            }
+                        } catch (Throwable t) {
+                            logVisualizer("keyguard update error=" + t.getClass().getName() + ":" + t.getMessage());
+                        }
+                    }
+                });
+        logVisualizer("hook KeyguardStateControllerImpl.notifyKeyguardState=" + keyguardHooked);
+        Class<?> panelControllerClass = findClassIfExists("com.android.systemui.shade.NotificationPanelViewController", loader);
+        boolean panelHooked = panelControllerClass != null && ModuleHelper.findAndHookMethodSilently(panelControllerClass,
+                "updatePanelExpanded$1", new MethodHook() {
+                    @Override
+                    protected void after(MethodHookParam param) {
+                        try {
+                            Object value = ModuleHelper.callMethodSilently(param.getThisObject(), "isPanelExpanded$1");
+                            boolean expanded = value instanceof Boolean && (Boolean) value;
+                            if (activeVizPanelExpanded != expanded) {
+                                activeVizPanelExpanded = expanded;
+                                Object panel = ModuleHelper.getObjectFieldSilently(param.getThisObject(), "mView");
+                                Context context = panel instanceof View ? ((View) panel).getContext() : null;
+                                updateActiveAudioVisualizerState(context);
+                            }
+                        } catch (Throwable t) {
+                            logVisualizer("panel update error=" + t.getClass().getName() + ":" + t.getMessage());
+                        }
+                    }
+                });
+        logVisualizer("hook NotificationPanelViewController.updatePanelExpanded$1=" + panelHooked);
+        boolean mediaHooked = ModuleHelper.findAndHookMethodSilently("com.android.systemui.media.NotificationMediaManager",
+                loader, "dispatchUpdateMediaMetaData", new MethodHook() {
+                    @Override
+                    protected void after(MethodHookParam param) {
+                        try {
+                            final Object manager = param.getThisObject();
+                            final Context context = (Context) XposedHelpers.getObjectField(manager, "mContext");
+                            new Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (activeAudioViz != null) refreshActiveAudioVisualizerFromManager(manager, context);
+                                }
+                            }, 80L);
+                        } catch (Throwable t) {
+                            logVisualizer("media schedule error=" + t.getClass().getName() + ":" + t.getMessage());
+                        }
+                    }
+                });
+        logVisualizer("hook NotificationMediaManager.dispatchUpdateMediaMetaData=" + mediaHooked);
+    }
+
+    private static void AudioVisualizerLegacyHook(PackageReadyParam lpparam) {
         final boolean[] screenAndDoze = {false, false};
         ModuleHelper.findAndHookMethod("com.android.systemui.shade.MiuiNotificationPanelViewController", lpparam.getClassLoader(), "onViewAttachedToWindow", View.class, new MethodHook() {
             @Override
@@ -3830,13 +4114,15 @@ public class System {
     public static void MultiWindowPlusHook(SystemServerStartingParam lpparam) {
         // Keep the system split/resize restriction lists intact. Per-task eligibility is
         // decided by the launcher menu hook below, with native capability as the authority.
+        android.util.Log.e("ButianMultiWindow", "ButianMultiWindow nativeOnly=true addsCapability="
+                + SplitRoute.ADDS_CAPABILITY + " systemListsUntouched=true");
     }
 
     public static void MultiWindowPlusHook(PackageReadyParam lpparam) {
         if (!lpparam.getPackageName().equals("com.miui.home")) return;
         ClassLoader loader = lpparam.getClassLoader();
         String menuClass = "com.miui.home.recents.views.RecentMenuView";
-        ModuleHelper.findAndHookMethodSilently(menuClass, loader, "isSupportMultiWindow", new MethodHook() {
+        boolean supportHooked = ModuleHelper.findAndHookMethodSilently(menuClass, loader, "isSupportMultiWindow", new MethodHook() {
             @Override
             protected void after(final MethodHookParam param) {
                 boolean nativeSupported = Boolean.TRUE.equals(param.getResult());
@@ -3845,7 +4131,7 @@ public class System {
                         nativeSupported, menuBoundToCurrentTask(param.getThisObject())));
             }
         });
-        ModuleHelper.findAndHookMethodSilently(menuClass, loader, "clickMultiWindowButton",
+        boolean clickHooked = ModuleHelper.findAndHookMethodSilently(menuClass, loader, "clickMultiWindowButton",
                 View.class, String.class, new MethodHook() {
                     @Override
                     protected void before(final MethodHookParam param) {
@@ -3855,6 +4141,12 @@ public class System {
                         }
                     }
                 });
+        try {
+            android.util.Log.e("ButianMultiWindow", "ButianMultiWindow gateOnly=true addsCapability="
+                    + SplitRoute.ADDS_CAPABILITY + " supportHook=" + supportHooked + " clickHook=" + clickHooked
+                    + " nativeAuthority=true");
+        } catch (Throwable ignored) {
+        }
     }
 
     private static boolean menuBoundToCurrentTask(Object menu) {

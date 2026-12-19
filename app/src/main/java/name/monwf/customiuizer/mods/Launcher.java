@@ -834,6 +834,8 @@ public class Launcher {
         });
     }
 
+    private static final java.util.HashSet<String> loggedFolderItemWidths = new java.util.HashSet<>();
+
     private static void logFolderLayout(String message) {
         try {
             android.util.Log.i("ButianFolder", "ButianFolder " + message);
@@ -894,6 +896,50 @@ public class Launcher {
         boolean finishHooked = ModuleHelper.findAndHookMethodSilently(view, "onFinishInflate", grid);
         boolean resetHooked = ModuleHelper.findAndHookMethodSilently(view, "resetFolderGridViewLayoutParams", grid);
         logFolderLayout("hook FolderView onFinishInflate=" + finishHooked + " resetLayoutParams=" + resetHooked);
+        boolean itemMeasureHooked = false;
+        if (storedColumns > 3 || MainModule.mPrefs.getBoolean("launcher_folderwidth")) {
+            // ShortcutIcon is the TextView (compound icon + title) used by folder items.
+            // Its own onMeasure caps only against the workspace cell width, not the actual
+            // fitted FolderGridView column width, so long labels overflow at 6 columns.
+            itemMeasureHooked = ModuleHelper.findAndHookMethodSilently(
+                    "com.miui.home.launcher.ShortcutIcon", loader, "onMeasure",
+                    int.class, int.class, new MethodHook() {
+                        @Override
+                        protected void before(MethodHookParam param) {
+                            try {
+                                if (!(param.getThisObject() instanceof View item)) return;
+                                Object rawParent = item.getParent();
+                                if (!(rawParent instanceof GridView grid)) return;
+                                if (!FolderLayout.isModernFolderGridClass(rawParent.getClass().getName())) return;
+                                int columnWidth = FolderLayout.itemWidth(grid.getColumnWidth(), grid.getWidth(),
+                                        grid.getNumColumns(), grid.getHorizontalSpacing(),
+                                        grid.getPaddingLeft(), grid.getPaddingRight());
+                                if (columnWidth <= 0) return;
+                                int widthSpec = (Integer) param.getArgs()[0];
+                                int mode = View.MeasureSpec.getMode(widthSpec);
+                                int requested = View.MeasureSpec.getSize(widthSpec);
+                                if ((mode == View.MeasureSpec.EXACTLY || mode == View.MeasureSpec.AT_MOST)
+                                        && requested > 0 && requested < columnWidth) {
+                                    columnWidth = requested;
+                                }
+                                if (mode != View.MeasureSpec.EXACTLY || requested != columnWidth) {
+                                    param.getArgs()[0] = View.MeasureSpec.makeMeasureSpec(
+                                            columnWidth, View.MeasureSpec.EXACTLY);
+                                }
+                                String key = grid.getNumColumns() + ":" + columnWidth + ":" + mode + ":" + requested;
+                                synchronized (loggedFolderItemWidths) {
+                                    if (!loggedFolderItemWidths.add(key)) return;
+                                }
+                                logFolderLayout("itemMeasure bound grid=" + rawParent.getClass().getSimpleName()
+                                        + " columns=" + grid.getNumColumns() + " columnWidth=" + columnWidth
+                                        + " requestedMode=" + mode + " requestedSize=" + requested
+                                        + " applied=EXACTLY/" + columnWidth + " ellipsize=inside-cell");
+                            } catch (Throwable t) {
+                                logFolderLayout("itemMeasure bound error=" + t.getClass().getSimpleName());
+                            }
+                        }
+                    });
+        }
         if (storedColumns > 3 || MainModule.mPrefs.getBoolean("launcher_folderwidth")) {
             ModuleHelper.findAndHookMethodSilently("com.miui.home.folder.FolderConfig", loader,
                     "getFolderGridViewWidth", Context.class, new MethodHook() {
@@ -941,7 +987,8 @@ public class Launcher {
                     });
         }
         logFolderLayout("modern folder hooked sink=" + sinkHooked + " finish=" + finishHooked
-                + " reset=" + resetHooked + " setupView=" + setupHooked + " stored=" + storedColumns);
+                + " reset=" + resetHooked + " setupView=" + setupHooked
+                + " itemMeasure=" + itemMeasureHooked + " stored=" + storedColumns);
         return true;
     }
 

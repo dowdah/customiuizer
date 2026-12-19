@@ -16,6 +16,7 @@ public class SplitRouteTest {
 
     @Test
     public void allConditionsRequired() {
+        assertFalse(SplitRoute.ADDS_CAPABILITY);
         assertFalse(SplitRoute.offer(false, false, false));
         assertFalse(SplitRoute.offer(true, false, false));
         assertFalse(SplitRoute.offer(false, true, false));

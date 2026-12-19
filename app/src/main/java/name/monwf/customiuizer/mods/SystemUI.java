@@ -3615,84 +3615,181 @@ public class SystemUI {
         });
     }
 
+    private static BatteryIndicator butianBatteryIndicator;
+
+    private static void logBattery(String message) {
+        try {
+            android.util.Log.e("ButianBattery", "ButianBattery " + message);
+        } catch (Throwable ignored) {
+        }
+        try {
+            XposedHelpers.log("ButianBattery " + message);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void refreshBatteryIndicatorState(Object central) {
+        BatteryIndicator indicator = butianBatteryIndicator;
+        if (indicator == null || central == null) return;
+        boolean keyguardShowing = false;
+        boolean panelExpanded = false;
+        try {
+            Object keyguard = ModuleHelper.getObjectFieldSilently(central, "mKeyguardStateController");
+            if (keyguard != null && keyguard != ModuleHelper.NOT_EXIST_SYMBOL) {
+                Object showing = ModuleHelper.getObjectFieldSilently(keyguard, "mShowing");
+                if (showing instanceof Boolean) keyguardShowing = (Boolean) showing;
+            }
+            Object shade = ModuleHelper.getObjectFieldSilently(central, "mShadeSurface");
+            if (shade != null && shade != ModuleHelper.NOT_EXIST_SYMBOL) {
+                Object expanded = ModuleHelper.callMethodSilently(shade, "isPanelExpanded$1");
+                if (expanded instanceof Boolean) panelExpanded = (Boolean) expanded;
+            }
+            indicator.onKeyguardStateChanged(keyguardShowing);
+            indicator.onExpandingChanged(panelExpanded && !keyguardShowing);
+            logBattery("state keyguard=" + keyguardShowing + " panelExpanded=" + panelExpanded
+                    + " indicatorExpanded=" + (panelExpanded && !keyguardShowing));
+        } catch (Throwable t) {
+            logBattery("state refresh error=" + t.getClass().getName() + ":" + t.getMessage());
+        }
+    }
+
     public static void BatteryIndicatorHook(PackageReadyParam lpparam) {
-        ModuleHelper.findAndHookMethod(StatusBarCls, lpparam.getClassLoader(), "start", new MethodHook() {
+        ClassLoader loader = lpparam.getClassLoader();
+        Class<?> centralClass = findClassIfExists(StatusBarCls, loader);
+        boolean attachHooked = ModuleHelper.findAndHookMethodSilently(StatusBarCls, loader, "start", new MethodHook() {
             @Override
             protected void after(final MethodHookParam param) throws Throwable {
-                Context mContext = (Context)XposedHelpers.getObjectField(param.getThisObject(), "mContext");
-                Object sbWindowController = XposedHelpers.getObjectField(param.getThisObject(), "mStatusBarWindowController");
-                ViewGroup mStatusBarWindow = (ViewGroup) XposedHelpers.getObjectField(sbWindowController, "mStatusBarWindowView");
-
-                View tagged = mStatusBarWindow.findViewWithTag("butian_battery_indicator");
-                BatteryIndicator indicator;
-                if (tagged instanceof BatteryIndicator existing) {
-                    indicator = existing;
-                } else {
-                    indicator = new BatteryIndicator(mContext);
-                    indicator.setTag("butian_battery_indicator");
-                    mStatusBarWindow.addView(indicator);
-                    indicator.setAdjustViewBounds(false);
-                    indicator.init(param.getThisObject());
+                try {
+                    Object central = param.getThisObject();
+                    Context mContext = (Context) XposedHelpers.getObjectField(central, "mContext");
+                    Object controller = XposedHelpers.getObjectField(central, "mNotificationShadeWindowController");
+                    Object root = ModuleHelper.getObjectFieldSilently(controller, "mWindowRootView");
+                    if (!(root instanceof ViewGroup windowRoot)) {
+                        logBattery("attach failed root=" + (root == null ? "null" : root.getClass().getName()));
+                        return;
+                    }
+                    View tagged = windowRoot.findViewWithTag("butian_battery_indicator");
+                    BatteryIndicator indicator;
+                    if (tagged instanceof BatteryIndicator existing) {
+                        indicator = existing;
+                        logBattery("attach reuse existing windowRoot=" + windowRoot.getClass().getName());
+                    } else {
+                        indicator = new BatteryIndicator(mContext);
+                        indicator.setTag("butian_battery_indicator");
+                        windowRoot.addView(indicator);
+                        indicator.setAdjustViewBounds(false);
+                        indicator.init(central);
+                        logBattery("attach added windowRoot=" + windowRoot.getClass().getName()
+                                + " childCount=" + windowRoot.getChildCount());
+                    }
+                    butianBatteryIndicator = indicator;
+                    XposedHelpers.setAdditionalInstanceField(central, "mBatteryIndicator", indicator);
+                    Object mBatteryController = XposedHelpers.getObjectField(central, "mBatteryController");
+                    XposedHelpers.setAdditionalInstanceField(mBatteryController, "mBatteryIndicator", indicator);
+                    refreshBatteryIndicatorState(central);
+                    try {
+                        XposedHelpers.callMethod(mBatteryController, "fireBatteryLevelChanged");
+                        XposedHelpers.callMethod(mBatteryController, "firePowerSaveChanged");
+                    } catch (Throwable t) {
+                        logBattery("initial battery refresh error=" + t.getClass().getName() + ":" + t.getMessage());
+                    }
+                } catch (Throwable t) {
+                    logBattery("attach error=" + t.getClass().getName() + ":" + t.getMessage());
                 }
-                XposedHelpers.setAdditionalInstanceField(param.getThisObject(), "mBatteryIndicator", indicator);
-                Object mBatteryController = XposedHelpers.getObjectField(param.getThisObject(), "mBatteryController");
-                XposedHelpers.setAdditionalInstanceField(mBatteryController, "mBatteryIndicator", indicator);
-                XposedHelpers.callMethod(mBatteryController, "fireBatteryLevelChanged");
-                XposedHelpers.callMethod(mBatteryController, "firePowerSaveChanged");
             }
         });
-
-        Class<?> DozeServiceHostClass = findClass("com.android.systemui.statusbar.phone.DozeServiceHost", lpparam.getClassLoader());
-        Class<?> NotificationPanelClass = findClass("com.android.systemui.shade.NotificationPanelViewController", lpparam.getClassLoader());
-        if (NotificationPanelClass == null) return;
-        Method isPanelExpandedMethod = ModuleHelper.findFirstMethodByName(NotificationPanelClass, "isPanelExpanded");
-        ModuleHelper.findAndHookMethod("com.android.systemui.shade.MiuiNotificationPanelViewController", lpparam.getClassLoader(), "updatePanelExpanded", new MethodHook() {
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                boolean mPanelExpanded = (boolean) isPanelExpandedMethod.invoke(param.getThisObject());
-                boolean isKeyguardShowing = (boolean)ModuleHelper.getStaticObjectFieldSilently(DozeServiceHostClass, "mKeyguardShowing");
-                Object mStatusBar = XposedHelpers.getObjectField(param.getThisObject(), "mCentralSurfaces");
-                BatteryIndicator indicator = (BatteryIndicator)XposedHelpers.getAdditionalInstanceField(mStatusBar, "mBatteryIndicator");
-                if (indicator != null) indicator.onExpandingChanged(!isKeyguardShowing && mPanelExpanded);
-            }
-        });
-
-        ModuleHelper.findAndHookMethod(StatusBarCls, lpparam.getClassLoader(), "updateIsKeyguard", boolean.class, new MethodHook() {
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                boolean isKeyguardShowing = (boolean)ModuleHelper.getStaticObjectFieldSilently(DozeServiceHostClass, "mKeyguardShowing");
-                BatteryIndicator indicator = (BatteryIndicator)XposedHelpers.getAdditionalInstanceField(param.getThisObject(), "mBatteryIndicator");
-                if (indicator != null) indicator.onKeyguardStateChanged(isKeyguardShowing);
-            }
-        });
-
-        ModuleHelper.findAndHookMethod("com.android.systemui.DarkReceiverImpl", lpparam.getClassLoader(), "onDarkChanged", ArrayList.class, float.class, int.class, new MethodHook() {
-            @Override
-            protected void after(MethodHookParam param) throws Throwable {
-                Object mStatusBar = ModuleHelper.getDepInstance(lpparam.getClassLoader(), "com.android.systemui.statusbar.phone.CentralSurfaces");
-                BatteryIndicator indicator = (BatteryIndicator)XposedHelpers.getAdditionalInstanceField(mStatusBar, "mBatteryIndicator");
-                if (indicator != null) indicator.onDarkModeChanged((float)param.getArgs()[1], (int)param.getArgs()[2]);
-            }
-        });
-
-        ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.policy.MiuiBatteryControllerImpl", lpparam.getClassLoader(), "fireBatteryLevelChanged", new MethodHook() {
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                BatteryIndicator indicator = (BatteryIndicator)XposedHelpers.getAdditionalInstanceField(param.getThisObject(), "mBatteryIndicator");
-                int mLevel = XposedHelpers.getIntField(param.getThisObject(), "mLevel");
-                boolean mCharging = XposedHelpers.getBooleanField(param.getThisObject(), "mCharging");
-                boolean mCharged = XposedHelpers.getBooleanField(param.getThisObject(), "mCharged");
-                if (indicator != null) indicator.onBatteryLevelChanged(mLevel, mCharging, mCharged);
-            }
-        });
-
-        ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.policy.BatteryControllerImpl", lpparam.getClassLoader(), "firePowerSaveChanged", new MethodHook() {
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                BatteryIndicator indicator = (BatteryIndicator)XposedHelpers.getAdditionalInstanceField(param.getThisObject(), "mBatteryIndicator");
-                if (indicator != null) indicator.onPowerSaveChanged(XposedHelpers.getBooleanField(param.getThisObject(), "mPowerSave"));
-            }
-        });
+        logBattery("hook CentralSurfacesImpl.start=" + attachHooked);
+        final Class<?> panelClass = findClassIfExists("com.android.systemui.shade.NotificationPanelViewController", loader);
+        boolean panelHooked = panelClass != null && ModuleHelper.findAndHookMethodSilently(panelClass,
+                "updatePanelExpanded$1", new MethodHook() {
+                    @Override
+                    protected void after(final MethodHookParam param) {
+                        if (butianBatteryIndicator == null) return;
+                        try {
+                            Object panelExpanded = ModuleHelper.callMethodSilently(param.getThisObject(), "isPanelExpanded$1");
+                            Object central = ModuleHelper.getObjectFieldSilently(param.getThisObject(), "mCentralSurfaces");
+                            boolean showing = false;
+                            if (central != null && central != ModuleHelper.NOT_EXIST_SYMBOL) {
+                                Object keyguard = ModuleHelper.getObjectFieldSilently(central, "mKeyguardStateController");
+                                if (keyguard != null && keyguard != ModuleHelper.NOT_EXIST_SYMBOL) {
+                                    Object value = ModuleHelper.getObjectFieldSilently(keyguard, "mShowing");
+                                    if (value instanceof Boolean) showing = (Boolean) value;
+                                }
+                            }
+                            boolean expanded = panelExpanded instanceof Boolean && (Boolean) panelExpanded;
+                            butianBatteryIndicator.onKeyguardStateChanged(showing);
+                            butianBatteryIndicator.onExpandingChanged(expanded && !showing);
+                        } catch (Throwable t) {
+                            logBattery("panel update error=" + t.getClass().getName() + ":" + t.getMessage());
+                        }
+                    }
+                });
+        logBattery("hook NotificationPanelViewController.updatePanelExpanded$1=" + panelHooked);
+        Class<?> keyguardClass = findClassIfExists("com.android.systemui.statusbar.policy.KeyguardStateControllerImpl", loader);
+        boolean keyguardHooked = keyguardClass != null && ModuleHelper.findAndHookMethodSilently(keyguardClass,
+                "notifyKeyguardState", boolean.class, boolean.class, new MethodHook() {
+                    @Override
+                    protected void after(final MethodHookParam param) throws Throwable {
+                        try {
+                            if (butianBatteryIndicator == null) return;
+                            boolean showing = XposedHelpers.getBooleanField(param.getThisObject(), "mShowing");
+                            butianBatteryIndicator.onKeyguardStateChanged(showing);
+                            if (showing) butianBatteryIndicator.onExpandingChanged(false);
+                            logBattery("keyguard notify showing=" + showing);
+                        } catch (Throwable t) {
+                            logBattery("keyguard notify error=" + t.getClass().getName() + ":" + t.getMessage());
+                        }
+                    }
+                });
+        logBattery("hook KeyguardStateControllerImpl.notifyKeyguardState=" + keyguardHooked);
+        boolean darkHooked = ModuleHelper.findAndHookMethodSilently("com.android.systemui.DarkReceiverImpl", loader,
+                "onDarkChanged", ArrayList.class, float.class, int.class, new MethodHook() {
+                    @Override
+                    protected void after(MethodHookParam param) {
+                        try {
+                            if (butianBatteryIndicator != null) {
+                                butianBatteryIndicator.onDarkModeChanged((float) param.getArgs()[1], (int) param.getArgs()[2]);
+                            }
+                        } catch (Throwable t) {
+                            logBattery("dark update error=" + t.getClass().getName() + ":" + t.getMessage());
+                        }
+                    }
+                });
+        logBattery("hook DarkReceiverImpl.onDarkChanged=" + darkHooked);
+        boolean levelHooked = ModuleHelper.findAndHookMethodSilently(
+                "com.android.systemui.statusbar.policy.MiuiBatteryControllerImpl", loader,
+                "fireBatteryLevelChanged", new MethodHook() {
+                    @Override
+                    protected void after(final MethodHookParam param) {
+                        try {
+                            BatteryIndicator indicator = butianBatteryIndicator;
+                            if (indicator == null) return;
+                            indicator.onBatteryLevelChanged(
+                                    XposedHelpers.getIntField(param.getThisObject(), "mLevel"),
+                                    XposedHelpers.getBooleanField(param.getThisObject(), "mCharging"),
+                                    XposedHelpers.getBooleanField(param.getThisObject(), "mCharged"));
+                        } catch (Throwable t) {
+                            logBattery("battery level update error=" + t.getClass().getName() + ":" + t.getMessage());
+                        }
+                    }
+                });
+        logBattery("hook MiuiBatteryControllerImpl.fireBatteryLevelChanged=" + levelHooked);
+        boolean saveHooked = ModuleHelper.findAndHookMethodSilently(
+                "com.android.systemui.statusbar.policy.BatteryControllerImpl", loader,
+                "firePowerSaveChanged", new MethodHook() {
+                    @Override
+                    protected void after(final MethodHookParam param) {
+                        try {
+                            BatteryIndicator indicator = butianBatteryIndicator;
+                            if (indicator != null) {
+                                indicator.onPowerSaveChanged(XposedHelpers.getBooleanField(param.getThisObject(), "mPowerSave"));
+                            }
+                        } catch (Throwable t) {
+                            logBattery("power save update error=" + t.getClass().getName() + ":" + t.getMessage());
+                        }
+                    }
+                });
+        logBattery("hook BatteryControllerImpl.firePowerSaveChanged=" + saveHooked);
     }
     public static void TempHideOverlaySystemUIHook(PackageReadyParam lpparam) {
         ModuleHelper.hookAllMethods("com.android.wm.shell.pip.PipTaskOrganizer", lpparam.getClassLoader(), "onTaskAppeared", new MethodHook() {

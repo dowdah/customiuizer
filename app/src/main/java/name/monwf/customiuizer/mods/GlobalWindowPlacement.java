@@ -20,8 +20,10 @@ import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHookParam;
 import io.github.libxposed.api.XposedModuleInterface.SystemServerStartingParam;
 
 /**
- * System-process owner of the ordinary-launch freeform history. Kept separate from
- * notification placement storage and from the one-shot tile/share request paths.
+ * Android 16 freeform launch paths do not expose a reliable ordinary-vs-notification/explicit
+ * source discriminator before windowing mode is chosen. Automatic history takeover is therefore
+ * fail-closed: no observer, no history writes and no activity-option rewrite. Native windowing
+ * and the separate notification/tile/share request paths remain authoritative.
  */
 public final class GlobalWindowPlacement {
     public static final String KEY = "system_fw_remember_global_window";
@@ -36,7 +38,27 @@ public final class GlobalWindowPlacement {
 
     private GlobalWindowPlacement() {}
 
+    /** Kept explicit so install and restore cannot silently claim unsupported automatic takeover. */
+    public static boolean isAutomaticTakeoverSupported() {
+        return false;
+    }
+
+    private static void logWindow(String message) {
+        try {
+            android.util.Log.e("ButianWindow", "ButianWindow " + message);
+        } catch (Throwable ignored) {
+        }
+        try {
+            XposedHelpers.log("ButianWindow " + message);
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static void install(SystemServerStartingParam param) {
+        if (!isAutomaticTakeoverSupported()) {
+            logWindow("automaticTakeover=disabled reason=unclassified_launch_source nativeOnly=true");
+            return;
+        }
         ModuleHelper.findAndHookMethodSilently("com.android.server.wm.ActivityTaskManagerService",
                 param.getClassLoader(), "onSystemReady", new MethodHook() {
                     @Override
@@ -155,6 +177,7 @@ public final class GlobalWindowPlacement {
                                                  boolean landscape, boolean explicit,
                                                  boolean notification, boolean eligible,
                                                  ActivityOptions nativeOptions) {
+        if (!isAutomaticTakeoverSupported()) return nativeOptions;
         if (context == null || pkg == null || nativeOptions == null
                 || context.getDisplay() == null || context.getDisplay().getDisplayId() != 0) return nativeOptions;
         if (!WindowHistory.restore(MainModule.mPrefs.getBoolean(KEY, false), explicit, notification, eligible)) {

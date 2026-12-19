@@ -1,7 +1,12 @@
 package name.monwf.customiuizer.mods.utils;
 
-/** Whether the current recents task may be offered to split screen. */
+/**
+ * Defensive gate for the ROM's existing recents split button only. It never grants split-screen
+ * capability to an unsupported task and does not alter system resize/split restriction lists.
+ */
 public final class SplitRoute {
+    public static final boolean ADDS_CAPABILITY = false;
+
     private SplitRoute() {}
 
     public static boolean offer(boolean enabled, boolean supported, boolean currentTask) {

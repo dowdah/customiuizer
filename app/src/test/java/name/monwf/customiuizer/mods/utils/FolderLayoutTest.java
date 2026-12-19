@@ -42,4 +42,24 @@ public class FolderLayoutTest {
         assertEquals(5, FolderLayout.rows(20, 4));
         assertEquals(3, FolderLayout.rows(15, 6));
     }
+
+    @Test
+    public void sixColumnItemsUseActualColumnWidthInsteadOfWorkspaceCell() {
+        int workspaceCellWidth = 240;
+        int fittedSixColumnWidth = 228;
+        int itemWidth = FolderLayout.itemWidth(fittedSixColumnWidth, 1368, 6, 0, 12, 0);
+        assertEquals(fittedSixColumnWidth, itemWidth);
+        assertTrue(itemWidth < workspaceCellWidth);
+        assertEquals(300, FolderLayout.itemWidth(300, 1200, 4, 0, 0, 0));
+        assertEquals(260, FolderLayout.itemWidth(260, 1300, 5, 0, 0, 0));
+        assertEquals(workspaceCellWidth, FolderLayout.itemWidth(240, 720, 3, 0, 0, 0));
+    }
+
+    @Test
+    public void itemWidthFallsBackToEvenlyDividedGridOnlyWhenColumnWidthIsUnknown() {
+        assertEquals(211, FolderLayout.itemWidth(0, 1320, 6, 8, 12, 0));
+        assertEquals(0, FolderLayout.itemWidth(0, 0, 6, 8, 12, 0));
+        assertEquals(0, FolderLayout.itemWidth(0, 1320, 0, 8, 12, 0));
+        assertEquals(300, FolderLayout.itemWidth(300, 0, 0, 0, 0, 0));
+    }
 }
