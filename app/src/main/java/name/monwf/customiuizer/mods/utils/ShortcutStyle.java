@@ -44,6 +44,20 @@ public final class ShortcutStyle {
         return Math.round(nativeCenteredTopPx + deltaPx / 2f);
     }
 
+    /**
+     * ShortcutIcon.setIconDrawableScale centers the painted drawable around its intrinsic
+     * mLauncherIconWidth/Height. For a scale above 1 the bottom edge therefore paints
+     * below the native icon box and eats the compound title gap. Reproduce the native
+     * integer bounds math to return exactly that lower overflow in px. Shrinking (<=1)
+     * never needs compensation.
+     */
+    public static int shortcutIconTitleCompensationPx(int nativeWidthPx, int nativeHeightPx, float scale) {
+        if (scale <= 1f || nativeWidthPx <= 0 || nativeHeightPx <= 0) return 0;
+        int topOffsetPx = (int) ((nativeWidthPx - nativeWidthPx * scale) * 0.5f);
+        int scaledBottomPx = (int) (nativeHeightPx * scale) + topOffsetPx;
+        return Math.max(0, scaledBottomPx - nativeHeightPx);
+    }
+
     public static String key(String pkg, String activity, int userHash) {
         return "launcher_renameapps_list:" + pkg + "|" + activity + "|" + userHash;
     }

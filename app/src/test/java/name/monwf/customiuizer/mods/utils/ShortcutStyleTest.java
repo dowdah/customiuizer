@@ -2,6 +2,7 @@ package name.monwf.customiuizer.mods.utils;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -60,5 +61,33 @@ public class ShortcutStyleTest {
         // Smaller gap makes native centering 12px lower; compensation restores the original top.
         assertEquals(100, ShortcutStyle.titleOnlyTopPaddingPx(112, negative));
         assertEquals(100, ShortcutStyle.titleOnlyTopPaddingPx(100, 0));
+    }
+
+    @Test
+    public void shortcutIconScaleCompensationOnlyForGrowthAndFollowsRealSize() {
+        float scale145 = ShortcutStyle.scale(145);
+        // Device log: native 210px drawable -> [-21..231], width 252px. Lower overflow is 21px.
+        assertEquals(21, ShortcutStyle.shortcutIconTitleCompensationPx(210, 210, scale145));
+        assertTrue(ShortcutStyle.shortcutIconTitleCompensationPx(252, 252, scale145)
+                > ShortcutStyle.shortcutIconTitleCompensationPx(210, 210, scale145));
+        assertEquals(0, ShortcutStyle.shortcutIconTitleCompensationPx(210, 210, 1f));
+        assertEquals(0, ShortcutStyle.shortcutIconTitleCompensationPx(210, 210, 0.5f));
+        assertEquals(0, ShortcutStyle.shortcutIconTitleCompensationPx(0, 210, scale145));
+    }
+
+    @Test
+    public void shortcutCompensationAndExplicitMarginAddWithoutDoubleCountingGap() {
+        int nativeGap = 9;
+        int compensation = ShortcutStyle.shortcutIconTitleCompensationPx(210, 210, ShortcutStyle.scale(145));
+        int explicitPositive = 30;
+        int totalPositive = compensation + explicitPositive;
+        assertEquals(60, ShortcutStyle.compoundTitleGapPx(nativeGap, totalPositive));
+        // Positive explicit margin adds to the restored native gap: 9 + 30 = 39px.
+        assertEquals(39, ShortcutStyle.compoundTitleGapPx(nativeGap, totalPositive) - compensation);
+        int explicitNegative = -3;
+        int totalCombined = compensation + explicitNegative;
+        assertEquals(27, ShortcutStyle.compoundTitleGapPx(nativeGap, totalCombined));
+        // Native centering moved up by total/2 after gap growth; restoring total/2 keeps icon fixed.
+        assertEquals(100, ShortcutStyle.titleOnlyTopPaddingPx(100 - (totalCombined + 1) / 2, totalCombined));
     }
 }
