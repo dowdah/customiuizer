@@ -125,6 +125,7 @@ import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHook;
 import name.monwf.customiuizer.mods.utils.ModuleHelper;
 import name.monwf.customiuizer.mods.utils.CollapseRule;
 import name.monwf.customiuizer.mods.utils.CustomTiles;
+import name.monwf.customiuizer.mods.utils.FreeformRequestPolicy;
 import name.monwf.customiuizer.mods.utils.PrefLookup;
 import name.monwf.customiuizer.mods.utils.ResourceHooks;
 import name.monwf.customiuizer.mods.utils.SliderReadout;
@@ -5238,7 +5239,21 @@ public class SystemUI {
         }
     }
 
+    private static void logFreeform(String message) {
+        try {
+            android.util.Log.e("ButianFreeform", "ButianFreeform " + message);
+        } catch (Throwable ignored) {
+        }
+        try {
+            XposedHelpers.log("ButianFreeform " + message);
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static void LongClickTileOpenInFreeFormHook(PackageReadyParam lpparam) {
+        logFreeform("init stage=producer pref="
+                + MainModule.mPrefs.getBoolean("system_cc_freeform_when_longclick")
+                + " targetAllowlist=settings|phone.MobileNetworkSettings");
         ModuleHelper.hookAllMethods("com.android.systemui.qs.tileimpl.QSTileImpl", lpparam.getClassLoader(), "handleLongClick", new MethodHook() {
             @Override
             protected void before(final MethodHookParam param) throws Throwable {
@@ -5264,20 +5279,36 @@ public class SystemUI {
                             }
                         }
                     }
-                    if (target == null) return;
+                    if (target == null) {
+                        logFreeform("skip stage=send reason=unsupported_target");
+                        return;
+                    }
                     String pkgName = target.getPackageName();
-                    boolean supported = "com.android.settings".equals(pkgName)
-                            || ("com.android.phone".equals(pkgName) && target.getClassName().contains(".settings.MobileNetworkSettings"));
-                    if (!supported) return;
+                    String flattened = target.flattenToString();
+                    if (!FreeformRequestPolicy.supportedTarget(pkgName, flattened)) {
+                        logFreeform("skip stage=send reason=outside_allowlist");
+                        return;
+                    }
                     ForegroundInfo foregroundInfo = ProcessManager.getForegroundInfo();
-                    if (foregroundInfo != null && "com.miui.home".equals(foregroundInfo.mForegroundPackageName)) return;
+                    if (foregroundInfo != null && "com.miui.home".equals(foregroundInfo.mForegroundPackageName)) {
+                        logFreeform("skip stage=send reason=launcher_foreground");
+                        return;
+                    }
+                    int userId = android.os.Process.myUserHandle().hashCode();
+                    long ttl = FreeformRequestPolicy.ttlFor(true);
                     Intent bIntent = new Intent(ACTION_PREFIX + "SetFreeFormPackage");
                     bIntent.putExtra("package", pkgName);
-                    bIntent.putExtra("component", target.flattenToString());
-                    bIntent.putExtra("userId", android.os.Process.myUserHandle().hashCode());
+                    bIntent.putExtra("component", flattened);
+                    bIntent.putExtra("userId", userId);
                     bIntent.putExtra("token", SystemClock.uptimeMillis());
                     bIntent.setPackage("android");
-                    mContext.sendBroadcast(bIntent);
+                    try {
+                        mContext.sendBroadcast(bIntent);
+                        logFreeform("send stage=request target=" + FreeformRequestPolicy.targetKind(pkgName)
+                                + " userId=" + userId + " ttlMs=" + ttl + " once=true senderAuth=sharedUid");
+                    } catch (Throwable t) {
+                        logFreeform("error stage=send exception=" + t.getClass().getName() + ":" + t.getMessage());
+                    }
                 }
             }
         });

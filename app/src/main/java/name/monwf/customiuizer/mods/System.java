@@ -135,6 +135,7 @@ import name.monwf.customiuizer.mods.utils.ChannelTarget;
 import name.monwf.customiuizer.mods.utils.ControlCenterClock;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHook;
 import name.monwf.customiuizer.mods.utils.ModuleHelper;
+import name.monwf.customiuizer.mods.utils.FreeformRequestPolicy;
 import name.monwf.customiuizer.mods.utils.PanelClock;
 import name.monwf.customiuizer.mods.utils.PrefLookup;
 import name.monwf.customiuizer.mods.utils.ResourceConstants;
@@ -3959,6 +3960,17 @@ public class System {
     private static final Object freeformRequestLock = new Object();
     private static FreeformRequest pendingFreeformRequest;
 
+    private static void logFreeform(String message) {
+        try {
+            android.util.Log.e("ButianFreeform", "ButianFreeform " + message);
+        } catch (Throwable ignored) {
+        }
+        try {
+            XposedHelpers.log("ButianFreeform " + message);
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static final class FreeformRequest {
         final String packageName;
         final String componentName;
@@ -3986,17 +3998,46 @@ public class System {
             if (request == null) return false;
             if (android.os.SystemClock.uptimeMillis() > request.expiresAt) {
                 pendingFreeformRequest = null;
+                logFreeform("consume expired dropped=true");
                 return false;
             }
             if (request.componentName != null) {
-                if (!"com.android.systemui".equals(callingPackage)) return false;
-                if (request.userId >= 0 && launchUser >= 0 && request.userId != launchUser) return false;
+                if (!"com.android.systemui".equals(callingPackage)) {
+                    logFreeform("consume skip mode=component reason=caller_mismatch pendingRetained=true");
+                    return false;
+                }
+                if (!FreeformRequestPolicy.validComponentUserId(request.userId)
+                        || launchUser < 0 || request.userId != launchUser) {
+                    pendingFreeformRequest = null;
+                    logFreeform("consume blocked mode=component reason=user_mismatch dropped=true");
+                    return false;
+                }
                 pendingFreeformRequest = null;
-                return request.matches(intent, launchUser);
+                boolean matched = request.matches(intent, launchUser);
+                logFreeform("consume stage=decision mode=component targetMatch=" + matched
+                        + " allowed=" + matched + " once=true cleared=true");
+                return matched;
             }
-            if (!request.matches(intent, launchUser)) return false;
+            if (!request.matches(intent, launchUser)) {
+                logFreeform("consume miss mode=legacyPackage pendingRetained=true");
+                return false;
+            }
             pendingFreeformRequest = null;
+            logFreeform("consume stage=decision mode=legacyPackage targetMatch=true allowed=true once=true cleared=true");
             return true;
+        }
+    }
+
+    private static void discardMatchingFreeformRequest(Intent intent, String callingPackage, int launchUser) {
+        synchronized (freeformRequestLock) {
+            FreeformRequest request = pendingFreeformRequest;
+            if (request == null || request.componentName == null) return;
+            if (!"com.android.systemui".equals(callingPackage)) return;
+            if (!FreeformRequestPolicy.validComponentUserId(request.userId) || launchUser < 0
+                    || request.userId != launchUser) return;
+            if (!request.matches(intent, launchUser)) return;
+            pendingFreeformRequest = null;
+            logFreeform("consume stage=decision mode=component nativeAlreadyFreeform=true once=true cleared=true");
         }
     }
 
@@ -4042,37 +4083,77 @@ public class System {
     }
 
     public static void OpenAppInFreeFormHook(SystemServerStartingParam lpparam) {
-        ModuleHelper.findAndHookMethod("com.android.server.wm.ActivityTaskManagerService", lpparam.getClassLoader(), "onSystemReady", new MethodHook() {
+        ClassLoader loader = lpparam.getClassLoader();
+        boolean receiverHooked = ModuleHelper.findAndHookMethodSilently(
+                "com.android.server.wm.ActivityTaskManagerService", loader, "onSystemReady", new MethodHook() {
             @Override
             protected void after(final MethodHookParam param) throws Throwable {
-                Context mContext = (Context)XposedHelpers.getObjectField(param.getThisObject(), "mContext");
-                IntentFilter intentFilter = new IntentFilter();
-                intentFilter.addAction(ACTION_PREFIX + "SetFreeFormPackage");
-                BroadcastReceiver mReceiver = new BroadcastReceiver() {
-                    @Override
-                    public void onReceive(Context context, Intent intent) {
-                        String action = intent.getAction();
-                        if (action == null) return;
-
-                        if (action.equals(ACTION_PREFIX + "SetFreeFormPackage")) {
-                            String pkgName = intent.getStringExtra("package");
-                            if (pkgName == null || pkgName.isEmpty()) return;
-                            String component = intent.getStringExtra("component");
-                            int userId = intent.getIntExtra("userId", -1);
-                            long ttl = component != null ? 8000L : 3000L;
-                            FreeformRequest request = new FreeformRequest(pkgName, component, userId,
-                                    android.os.SystemClock.uptimeMillis() + ttl);
-                            synchronized (freeformRequestLock) {
-                                pendingFreeformRequest = request;
+                try {
+                    Context mContext = (Context)XposedHelpers.getObjectField(param.getThisObject(), "mContext");
+                    IntentFilter intentFilter = new IntentFilter();
+                    intentFilter.addAction(ACTION_PREFIX + "SetFreeFormPackage");
+                    BroadcastReceiver mReceiver = new BroadcastReceiver() {
+                        @Override
+                        public void onReceive(Context context, Intent intent) {
+                            try {
+                                String action = intent == null ? null : intent.getAction();
+                                if (action == null || !action.equals(ACTION_PREFIX + "SetFreeFormPackage")) return;
+                                // Both injected endpoints run in the android shared UID on this ROM.
+                                // Reject third-party broadcasts even though the context receiver is exported.
+                                if (getSentFromUid() != android.os.Process.myUid()) {
+                                    logFreeform("skip stage=receive reason=untrusted_sender pendingRetained=false");
+                                    return;
+                                }
+                                String pkgName = intent.getStringExtra("package");
+                                if (pkgName == null || pkgName.isEmpty()) {
+                                    logFreeform("skip stage=receive reason=missing_package");
+                                    return;
+                                }
+                                String component = intent.getStringExtra("component");
+                                int userId = intent.getIntExtra("userId", -1);
+                                long ttl;
+                                if (component == null) {
+                                    // Legacy notification pendingIntent fallback: package-only and short TTL.
+                                    // It is accepted only from the authenticated shared-UID producer above.
+                                    ttl = FreeformRequestPolicy.ttlFor(false);
+                                    logFreeform("queued stage=receive mode=legacyPackage ttlMs=" + ttl
+                                            + " senderAuth=sameUid once=true");
+                                } else {
+                                    if (!FreeformRequestPolicy.supportedTarget(pkgName, component)) {
+                                        logFreeform("skip stage=receive reason=payload_not_allowlisted");
+                                        return;
+                                    }
+                                    if (!FreeformRequestPolicy.validComponentUserId(userId)) {
+                                        logFreeform("skip stage=receive reason=invalid_user");
+                                        return;
+                                    }
+                                    ttl = FreeformRequestPolicy.ttlFor(true);
+                                    logFreeform("queued stage=receive mode=component target="
+                                            + FreeformRequestPolicy.targetKind(pkgName) + " userId=" + userId
+                                            + " ttlMs=" + ttl + " senderAuth=sameUid once=true");
+                                }
+                                FreeformRequest request = new FreeformRequest(pkgName, component, userId,
+                                        android.os.SystemClock.uptimeMillis() + ttl);
+                                synchronized (freeformRequestLock) {
+                                    pendingFreeformRequest = request;
+                                }
+                            } catch (Throwable t) {
+                                logFreeform("error stage=receive exception=" + t.getClass().getName() + ":" + t.getMessage());
                             }
                         }
-                    }
-                };
-                mContext.registerReceiver(mReceiver, intentFilter, Context.RECEIVER_EXPORTED);
+                    };
+                    mContext.registerReceiver(mReceiver, intentFilter, Context.RECEIVER_EXPORTED);
+                    logFreeform("receiver stage=register ok=true action=SetFreeFormPackage senderUidCheck=true");
+                } catch (Throwable t) {
+                    logFreeform("error stage=register exception=" + t.getClass().getName() + ":" + t.getMessage());
+                }
             }
         });
+        logFreeform("hook ATMS.onSystemReady=" + receiverHooked);
 
-        ModuleHelper.findAndHookMethod("com.miui.server.SecurityManagerService$LocalService", lpparam.getClassLoader(), "checkGameBoosterPayPassAsUser", String.class, Intent.class, int.class, String.class, new MethodHook() {
+        boolean securityHooked = ModuleHelper.findAndHookMethodSilently(
+                "com.miui.server.SecurityManagerService$LocalService", loader, "checkGameBoosterPayPassAsUser",
+                String.class, Intent.class, int.class, String.class, new MethodHook() {
             @Override
             protected void after(MethodHookParam param) throws Throwable {
                 if (freeformCallingPackage == null || "SkipCheck".equals(freeformCallingPackage)) {
@@ -4087,13 +4168,21 @@ public class System {
                     int launchUser = param.getArgs().length > 2 && param.getArgs()[2] instanceof Integer
                             ? (Integer) param.getArgs()[2] : -1;
                     openInFw = shouldOpenInFreeForm(intent, freeformCallingPackage, launchUser);
+                } else {
+                    Intent intent = (Intent) param.getArgs()[1];
+                    int launchUser = param.getArgs().length > 2 && param.getArgs()[2] instanceof Integer
+                            ? (Integer) param.getArgs()[2] : -1;
+                    discardMatchingFreeformRequest(intent, freeformCallingPackage, launchUser);
                 }
 //                XposedHelpers.log("actInfo: " + openInFw + " - " + param.getArgs()[0] +  " - " + freeformCallingPackage + " | " + param.getArgs()[1]);
                 param.setResult(openInFw);
             }
         });
+        logFreeform("hook SecurityManagerService$LocalService.checkGameBoosterPayPassAsUser=" + securityHooked
+                + " signature=String,Intent,int,String");
 
-        ModuleHelper.hookAllMethods("com.android.server.wm.MiuiFreeformServiceImpl", lpparam.getClassLoader(), "checkStartActivityByFreeForm", new MethodHook() {
+        boolean freeformHooked = ModuleHelper.hookAllMethodsSilently(
+                "com.android.server.wm.MiuiFreeformServiceImpl", loader, "checkStartActivityByFreeForm", new MethodHook() {
             @Override
             protected void before(MethodHookParam param) throws Throwable {
                 if (param.getArgs()[1] != null) {
@@ -4109,6 +4198,8 @@ public class System {
                 }
             }
         });
+        logFreeform("hook MiuiFreeformServiceImpl.checkStartActivityByFreeForm=" + freeformHooked
+                + " callerArgIndex=6 safeOptionsArgIndex=7");
     }
 
     public static void MultiWindowPlusHook(SystemServerStartingParam lpparam) {
