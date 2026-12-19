@@ -2150,6 +2150,7 @@ public class SystemUI {
     }
 
     public static void initControlCenter(ClassLoader pluginLoader) {
+        Helpers.logTileHaptic("initControlCenter entered");
         if (MainModule.mPrefs.getBoolean("system_nosilentvibrate")) {
             ModuleHelper.hookAllMethods("com.android.systemui.miui.volume.MiuiVolumeDialogImpl", pluginLoader, "vibrateH", HookerClassHelper.DO_NOTHING);
         }
@@ -2197,8 +2198,14 @@ public class SystemUI {
         if (MainModule.mPrefs.getBoolean("system_cc_collapse_after_clicked")) {
             CollpaseCCAfterStopSlideHook(pluginLoader);
         }
-        if (MainModule.mPrefs.getStringAsInt("system_qshaptics", 1) > 1) {
-            QSHapticNativeClickHook(pluginLoader);
+        int qsHapticMode = MainModule.mPrefs.getStringAsInt("system_qshaptics", 1);
+        Helpers.logTileHaptic("initControlCenter qsHaptics mode=" + qsHapticMode);
+        if (qsHapticMode > 1) {
+            try {
+                QSHapticNativeClickHook(pluginLoader);
+            } catch (Throwable t) {
+                Helpers.logTileHaptic("initControlCenter native haptic install error=" + t.getClass().getName());
+            }
         }
     }
 
@@ -2209,7 +2216,7 @@ public class SystemUI {
      * Media/device-control haptics that also use postClick() or click() are not matched.
      */
     public static void QSHapticNativeClickHook(ClassLoader pluginLoader) {
-        XposedHelpers.log("Nuwa tile haptic install begin mode="
+        Helpers.logTileHaptic("native postClick install begin mode="
                 + MainModule.mPrefs.getStringAsInt("system_qshaptics", 1));
         installPanelFeature(pluginLoader, "qs-haptic-native-click", () -> {
             boolean postHooked = ModuleHelper.findAndHookMethodSilently(
@@ -2227,13 +2234,22 @@ public class SystemUI {
                             }
                             if (tileCaller) {
                                 param.returnAndSkip(null);
-                                XposedHelpers.log("Nuwa tile haptic native postClick suppressed mode=" + mode);
+                                Helpers.logTileHaptic("native postClick suppressed mode=" + mode);
+                            } else {
+                                String top = "unknown";
+                                for (StackTraceElement frame : Thread.currentThread().getStackTrace()) {
+                                    if (frame.getClassName().startsWith("miui.systemui")) {
+                                        top = frame.getClassName() + "." + frame.getMethodName();
+                                        break;
+                                    }
+                                }
+                                Helpers.logTileHaptic("native postClick passthrough mode=" + mode + " caller=" + top);
                             }
                         }
                     });
-            XposedHelpers.log("Nuwa tile haptic install postClickHooked=" + postHooked);
+            Helpers.logTileHaptic("native postClick install postClickHooked=" + postHooked);
             if (!postHooked) throw new IllegalStateException("HapticFeedbackImpl.postClick unavailable");
-            XposedHelpers.log("Nuwa tile haptic native tile-click POP replaced in custom modes");
+            Helpers.logTileHaptic("native tile-click POP replaced in custom modes");
         });
     }
 

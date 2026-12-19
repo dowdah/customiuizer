@@ -1718,35 +1718,50 @@ public class System {
     }
 
     public static void QSHapticHook(PackageReadyParam lpparam) {
-        ModuleHelper.hookAllMethods("com.android.systemui.qs.tileimpl.QSTileImpl", lpparam.getClassLoader(), "click", new MethodHook() {
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                try {
-                    Object mState = XposedHelpers.callMethod(param.getThisObject(), "getState");
-                    int state = mState == null ? 0 : XposedHelpers.getIntField(mState, "state");
-                    Context mContext = (Context) XposedHelpers.getObjectField(param.getThisObject(), "mContext");
-                    if (mContext == null) return;
-                    boolean ignoreSystem = MainModule.mPrefs.getBoolean("system_qshaptics_ignore");
-                    int mode = MainModule.mPrefs.getStringAsInt("system_qshaptics", 1);
-                    boolean systemOn = Settings.System.getInt(mContext.getContentResolver(),
-                            "haptic_feedback_enabled", 1) != 0;
-                    int action = TileAction.haptic(mode, state, systemOn, ignoreSystem);
-                    boolean restricted = false;
-                    try {
-                        restricted = XposedHelpers.getBooleanField(mState, "isRestricted");
-                    } catch (Throwable ignored) {
-                    }
-                    XposedHelpers.log("Nuwa tile haptic click hook state=" + state + " mode=" + mode
-                            + " systemOn=" + systemOn + " ignore=" + ignoreSystem
-                            + " restricted=" + restricted + " action=" + action);
-                    if (!restricted && (action == 2 || action == 3)) {
-                        Helpers.performTileVibration(mContext, action, ignoreSystem);
-                    }
-                } catch (Throwable t) {
-                    XposedHelpers.log("Quick tile haptic: " + t.getClass().getSimpleName());
-                }
+        try {
+            Class<?> tileClass = XposedHelpers.findClassIfExists(
+                    "com.android.systemui.qs.tileimpl.QSTileImpl", lpparam.getClassLoader());
+            if (tileClass == null) {
+                Helpers.logTileHaptic("QSHapticHook install failed: QSTileImpl not found");
+                return;
             }
-        });
+            Set<?> hooks = XposedHelpers.hookAllMethods(tileClass, "click", new MethodHook() {
+                @Override
+                protected void after(final MethodHookParam param) throws Throwable {
+                    try {
+                        Object mState = XposedHelpers.callMethod(param.getThisObject(), "getState");
+                        int state = mState == null ? 0 : XposedHelpers.getIntField(mState, "state");
+                        Context mContext = (Context) XposedHelpers.getObjectField(param.getThisObject(), "mContext");
+                        if (mContext == null) return;
+                        boolean ignoreSystem = MainModule.mPrefs.getBoolean("system_qshaptics_ignore");
+                        int mode = MainModule.mPrefs.getStringAsInt("system_qshaptics", 1);
+                        boolean systemOn = Settings.System.getInt(mContext.getContentResolver(),
+                                "haptic_feedback_enabled", 1) != 0;
+                        int action = TileAction.haptic(mode, state, systemOn, ignoreSystem);
+                        boolean restricted = false;
+                        try {
+                            restricted = XposedHelpers.getBooleanField(mState, "isRestricted");
+                        } catch (Throwable ignored) {
+                        }
+                        Helpers.logTileHaptic("click hook state=" + state + " mode=" + mode
+                                + " systemOn=" + systemOn + " ignore=" + ignoreSystem
+                                + " restricted=" + restricted + " action=" + action);
+                        if (!restricted && (action == 2 || action == 3)) {
+                            Helpers.performTileVibration(mContext, action, ignoreSystem);
+                        }
+                    } catch (Throwable t) {
+                        Helpers.logTileHaptic("click hook error=" + t.getClass().getName() + ":" + t.getMessage());
+                    }
+                }
+            });
+            Helpers.logTileHaptic("QSHapticHook installed clickHooks=" + (hooks == null ? 0 : hooks.size()));
+        } catch (Throwable t) {
+            Helpers.logTileHaptic("QSHapticHook install error=" + t.getClass().getName() + ":" + t.getMessage());
+            try {
+                XposedHelpers.log(t);
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     public static void ShowNotificationsAfterUnlockHook(PackageReadyParam lpparam) {

@@ -439,7 +439,15 @@ public class MainModule extends XposedModule {
             if (!mPrefs.getString("system_shortcut_app", "").isEmpty()
                 || !mPrefs.getString("system_calendar_app", "").isEmpty()
                 || !mPrefs.getString("system_clock_app", "").isEmpty()) SystemUI.ReplaceShortcutAppHook(lpparam);
-            if (mPrefs.getStringAsInt("system_qshaptics", 1) > 1) System.QSHapticHook(lpparam);
+            int qsHapticMode = mPrefs.getStringAsInt("system_qshaptics", 1);
+            if (qsHapticMode > 1) {
+                try {
+                    Helpers.logTileHaptic("MainModule onPackageReady dispatch QSHapticHook mode=" + qsHapticMode);
+                    System.QSHapticHook(lpparam);
+                } catch (Throwable t) {
+                    Helpers.logTileHaptic("MainModule QSHapticHook dispatch error=" + t.getClass().getName());
+                }
+            }
             if (mPrefs.getBoolean("system_cc_collapse_after_clicked")) SystemUI.CollapseCCAfterClickHook(lpparam);
             if (mPrefs.getBoolean("system_cc_freeform_when_longclick")) SystemUI.LongClickTileOpenInFreeFormHook(lpparam);
 //            if (mPrefs.getBoolean("system_cc_switch_qsandnotification")) SystemUI.SwitchCCAndNotificationHook(lpparam);

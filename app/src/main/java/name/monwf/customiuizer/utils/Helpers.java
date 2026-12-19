@@ -725,42 +725,54 @@ public class Helpers {
         mHapticFeedbackUtil.performHapticFeedback(isStrong ? HapticFeedbackConstants.LONG_PRESS : HapticFeedbackConstants.VIRTUAL_KEY, ignoreOff);
     }
 
+    /** Logcat-visible plus Xposed-log diagnostic for the quick-tile haptic repair path. */
+    public static void logTileHaptic(String message) {
+        try {
+            android.util.Log.i("ButianHaptic", "ButianHaptic " + message);
+        } catch (Throwable ignored) {
+        }
+        try {
+            XposedHelpers.log("ButianHaptic " + message);
+        } catch (Throwable ignored) {
+        }
+    }
+
     /**
-     * Quick-tile custom haptics: one explicit predefined effect, with the actual strength reason
-     * understood by MIUI's vibrator service. ignoreOff attaches the framework bypass flag so the
-     * effect is still delivered when system haptic_feedback_enabled is off.
+     * Quick-tile custom haptics through the public Vibrator API: one explicit predefined effect
+     * (CLICK for light, HEAVY_CLICK for strong). ignoreOff attaches the framework bypass flag so
+     * an enabled custom mode can still request vibration when system haptics are switched off.
      */
     public static boolean performTileVibration(Context context, int action, boolean ignoreOff) {
-        if (context == null) return false;
-        int effectId = TileAction.hapticEffectId(action);
-        String reason = TileAction.hapticReason(action);
-        if (effectId < 0 || reason == null) return false;
-        Vibrator vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
-        if (vibrator == null || !vibrator.hasVibrator()) return false;
-        int flags = TileAction.hapticAttributeFlags(ignoreOff);
+        int effectId = -1;
         try {
+            if (context == null) {
+                logTileHaptic("failed action=" + action + " error=null-context");
+                return false;
+            }
+            effectId = TileAction.hapticEffectId(action);
+            if (effectId < 0) return false;
+            Vibrator vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+            if (vibrator == null || !vibrator.hasVibrator()) {
+                logTileHaptic("failed action=" + action + " effectId=" + effectId + " error=no-vibrator");
+                return false;
+            }
+            int flags = TileAction.hapticAttributeFlags(ignoreOff);
             VibrationEffect effect = VibrationEffect.createPredefined(effectId);
             VibrationAttributes attributes = new VibrationAttributes.Builder()
                     .setUsage(VibrationAttributes.USAGE_TOUCH)
                     .setFlags(flags, TileAction.FLAG_BYPASS_USER_VIBRATION_INTENSITY_OFF)
                     .build();
-            String entry = "hidden";
-            try {
-                XposedHelpers.callMethod(vibrator, "vibrate", effect, attributes, reason);
-            } catch (Throwable hiddenError) {
-                XposedHelpers.log("Nuwa tile haptic hidden entry failed action=" + action
-                        + " error=" + hiddenError.getClass().getSimpleName());
-                entry = "public";
-                vibrator.vibrate(effect, attributes);
-            }
-            XposedHelpers.log("Nuwa tile haptic DELIVERED action=" + action + " effectId=" + effectId
+            logTileHaptic("dispatch entry=public action=" + action + " effectId=" + effectId
                     + " intensity=" + TileAction.hapticIntensity(action) + " ignoreOff=" + ignoreOff
                     + " attrsFlags=" + flags + " attrsUsage=18 vibrator=" + vibrator.getClass().getSimpleName()
-                    + " entry=" + entry + " reason=" + reason);
+                    + " method=public-vibrate(effect,attributes)");
+            vibrator.vibrate(effect, attributes);
+            logTileHaptic("public returned action=" + action + " effectId=" + effectId
+                    + " ignoreOff=" + ignoreOff + " attrsFlags=" + flags);
             return true;
         } catch (Throwable t) {
-            XposedHelpers.log("Nuwa tile haptic failed action=" + action + " effectId=" + effectId
-                    + " ignoreOff=" + ignoreOff + " error=" + t.getClass().getSimpleName());
+            logTileHaptic("failed action=" + action + " effectId=" + effectId
+                    + " ignoreOff=" + ignoreOff + " error=" + t.getClass().getName() + ":" + t.getMessage());
             return false;
         }
     }
