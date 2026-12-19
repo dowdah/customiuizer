@@ -13,4 +13,9 @@ public final class FolderLayout {
         if (count <= 0 || columns <= 0) return 0;
         return (count + columns - 1) / columns;
     }
+
+    /** The HyperOS MiuiHome folder grid whose GridView.setNumColumns sink we own. */
+    public static boolean isModernFolderGridClass(String className) {
+        return "com.miui.home.folder.FolderGridView".equals(className);
+    }
 }

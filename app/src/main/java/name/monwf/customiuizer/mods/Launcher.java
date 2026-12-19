@@ -834,20 +834,66 @@ public class Launcher {
         });
     }
 
+    private static void logFolderLayout(String message) {
+        try {
+            android.util.Log.i("ButianFolder", "ButianFolder " + message);
+        } catch (Throwable ignored) {
+        }
+        try {
+            XposedHelpers.log("ButianFolder " + message);
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static boolean installModernFolder(ClassLoader loader, int storedColumns) {
         Class<?> view = findClassIfExists("com.miui.home.folder.FolderView", loader);
-        if (view == null) return false;
+        if (view == null) {
+            logFolderLayout("modern FolderView not found; falling back to legacy");
+            return false;
+        }
+        logFolderLayout("installModernFolder begin storedColumns=" + storedColumns
+                + " folderWidth=" + MainModule.mPrefs.getBoolean("launcher_folderwidth"));
+        // The opened HyperOS folder is FolderView -> FolderGridView extends GridView.
+        // Intercept the real column sink so both native setNumColumns(3) calls (grid ctor and
+        // FolderView.onFinishInflate) already execute with the selected 4/5/6 value before layout.
+        boolean sinkHooked = ModuleHelper.findAndHookMethodSilently("android.widget.GridView", loader,
+                "setNumColumns", int.class, new MethodHook() {
+                    @Override
+                    protected void before(MethodHookParam param) {
+                        Object grid = param.getThisObject();
+                        String className = grid == null ? "null" : grid.getClass().getName();
+                        if (!FolderLayout.isModernFolderGridClass(className)) return;
+                        int requested = (Integer) param.getArgs()[0];
+                        int target = FolderLayout.columns(storedColumns, requested);
+                        logFolderLayout("GridView.setNumColumns grid=" + className
+                                + " stored=" + storedColumns + " requested=" + requested + " applied=" + target);
+                        if (target != requested) param.getArgs()[0] = target;
+                    }
+                });
+        logFolderLayout("hook GridView.setNumColumns installed=" + sinkHooked);
         MethodHook grid = new MethodHook() {
             @Override
             protected void after(MethodHookParam param) {
-                if (XposedHelpers.getObjectField(param.getThisObject(), "mContent") instanceof GridView content) {
-                    int targetColumns = FolderLayout.columns(storedColumns, content.getNumColumns());
-                    if (content.getNumColumns() != targetColumns) content.setNumColumns(targetColumns);
+                Object rawContent = ModuleHelper.getObjectFieldSilently(param.getThisObject(), "mContent");
+                if (rawContent instanceof GridView content) {
+                    int current = content.getNumColumns();
+                    int targetColumns = FolderLayout.columns(storedColumns, current);
+                    if (current != targetColumns) {
+                        content.setNumColumns(targetColumns);
+                        logFolderLayout("FolderView grid callback current=" + current + " target=" + targetColumns
+                                + " stored=" + storedColumns + " changed=true");
+                    } else {
+                        logFolderLayout("FolderView grid callback current=" + current + " target=" + targetColumns
+                                + " stored=" + storedColumns + " changed=false");
+                    }
+                } else {
+                    logFolderLayout("FolderView grid callback mContent unavailable");
                 }
             }
         };
-        ModuleHelper.findAndHookMethodSilently(view, "onFinishInflate", grid);
-        ModuleHelper.findAndHookMethodSilently(view, "resetFolderGridViewLayoutParams", grid);
+        boolean finishHooked = ModuleHelper.findAndHookMethodSilently(view, "onFinishInflate", grid);
+        boolean resetHooked = ModuleHelper.findAndHookMethodSilently(view, "resetFolderGridViewLayoutParams", grid);
+        logFolderLayout("hook FolderView onFinishInflate=" + finishHooked + " resetLayoutParams=" + resetHooked);
         if (storedColumns > 3 || MainModule.mPrefs.getBoolean("launcher_folderwidth")) {
             ModuleHelper.findAndHookMethodSilently("com.miui.home.folder.FolderConfig", loader,
                     "getFolderGridViewWidth", Context.class, new MethodHook() {
@@ -866,8 +912,9 @@ public class Launcher {
                     });
         }
         Class<?> folderIcon = findClassIfExists("com.miui.home.folder.FolderIcon", loader);
+        boolean setupHooked = false;
         if (folderIcon != null) {
-            ModuleHelper.findAndHookMethodSilently("com.miui.home.folder.FolderAnimController", loader,
+            setupHooked = ModuleHelper.findAndHookMethodSilently("com.miui.home.folder.FolderAnimController", loader,
                     "setupView", boolean.class, folderIcon, new MethodHook() {
                         @Override
                         protected void after(MethodHookParam param) {
@@ -878,22 +925,29 @@ public class Launcher {
                                 if (numColumns instanceof Integer count && count > 0) nativeColumns = count;
                             }
                             int columns = FolderLayout.columns(storedColumns, nativeColumns);
+                            int maxRowValue = 0;
                             XposedHelpers.setIntField(param.getThisObject(), "mFolderColumnCount", columns);
                             if (gridView != null && gridView != ModuleHelper.NOT_EXIST_SYMBOL) {
                                 Object maxRow = ModuleHelper.callMethodSilently(gridView, "getMaxRow");
                                 if (maxRow instanceof Integer rows && rows > 0) {
+                                    maxRowValue = rows;
                                     XposedHelpers.setIntField(param.getThisObject(), "DISPLAY_COUNT_MAX", rows * columns);
                                 }
                             }
+                            logFolderLayout("setupView stored=" + storedColumns + " nativeColumns=" + nativeColumns
+                                    + " columns=" + columns + " maxRow=" + maxRowValue
+                                    + " displayCount=" + (maxRowValue > 0 ? maxRowValue * columns : -1));
                         }
                     });
         }
-        XposedHelpers.log("Nuwa launcher folder layout connected");
+        logFolderLayout("modern folder hooked sink=" + sinkHooked + " finish=" + finishHooked
+                + " reset=" + resetHooked + " setupView=" + setupHooked + " stored=" + storedColumns);
         return true;
     }
 
     public static void FolderColumnsHook(PackageReadyParam lpparam) {
         int storedCols = MainModule.mPrefs.getInt("launcher_folder_cols", 3);
+        logFolderLayout("FolderColumnsHook entered storedCols=" + storedCols);
         if (installModernFolder(lpparam.getClassLoader(), storedCols)) return;
         final int cols = FolderLayout.columns(storedCols, 3);
         ModuleHelper.findAndHookMethod("com.miui.home.launcher.Folder", lpparam.getClassLoader(), "onFinishInflate", new MethodHook() {
