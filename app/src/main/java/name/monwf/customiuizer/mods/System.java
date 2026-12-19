@@ -23,6 +23,7 @@ import android.app.WallpaperManager;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
@@ -3974,28 +3975,38 @@ public class System {
     private static final class FreeformRequest {
         final String packageName;
         final String componentName;
+        final String launchAction;
         final int userId;
         final long expiresAt;
 
-        FreeformRequest(String packageName, String componentName, int userId, long expiresAt) {
+        FreeformRequest(String packageName, String componentName, String launchAction, int userId, long expiresAt) {
             this.packageName = packageName;
             this.componentName = componentName;
+            this.launchAction = launchAction;
             this.userId = userId;
             this.expiresAt = expiresAt;
         }
 
         boolean matches(Intent intent, int launchUser) {
-            if (intent == null || intent.getComponent() == null || packageName == null) return false;
+            if (intent == null || packageName == null) return false;
             if (userId >= 0 && launchUser >= 0 && userId != launchUser) return false;
-            if (!packageName.equals(intent.getComponent().getPackageName())) return false;
-            return componentName == null || componentName.equals(intent.getComponent().flattenToString());
+            ComponentName launchedComponent = intent.getComponent();
+            return FreeformRequestPolicy.launchedTargetMatches(packageName, componentName, launchAction,
+                    launchedComponent == null ? null : launchedComponent.getPackageName(),
+                    launchedComponent == null ? null : launchedComponent.flattenToString(),
+                    intent.getPackage(), intent.getAction());
         }
     }
 
     private static boolean consumeFreeformRequest(Intent intent, String callingPackage, int launchUser) {
         synchronized (freeformRequestLock) {
             FreeformRequest request = pendingFreeformRequest;
-            if (request == null) return false;
+            if (request == null) {
+                logFreeform("consume miss mode=none reason=pending_empty callerKind="
+                        + FreeformRequestPolicy.callerKind(callingPackage) + " launchUser=" + launchUser
+                        + " targetShape=" + freeformIntentShape(intent));
+                return false;
+            }
             if (android.os.SystemClock.uptimeMillis() > request.expiresAt) {
                 pendingFreeformRequest = null;
                 logFreeform("consume expired dropped=true");
@@ -4014,12 +4025,22 @@ public class System {
                 }
                 pendingFreeformRequest = null;
                 boolean matched = request.matches(intent, launchUser);
-                logFreeform("consume stage=decision mode=component targetMatch=" + matched
-                        + " allowed=" + matched + " once=true cleared=true");
+                if (matched) {
+                    logFreeform("consume stage=decision mode=component targetMatch=true allowed=true"
+                            + " matchBy=" + (intent.getComponent() != null ? "component" : "implicitPackageAction")
+                            + " once=true cleared=true launchUser=" + launchUser);
+                } else {
+                    String shape = freeformIntentShape(intent);
+                    logFreeform("consume miss mode=component reason="
+                            + ("unknown".equals(shape) ? "target_unknown" : "target_mismatch")
+                            + " targetShape=" + shape
+                            + " targetMatch=false allowed=false once=true cleared=true launchUser=" + launchUser);
+                }
                 return matched;
             }
             if (!request.matches(intent, launchUser)) {
-                logFreeform("consume miss mode=legacyPackage pendingRetained=true");
+                logFreeform("consume miss mode=legacyPackage reason=target_mismatch pendingRetained=true targetKnown="
+                        + (intent != null && intent.getComponent() != null));
                 return false;
             }
             pendingFreeformRequest = null;
@@ -4031,27 +4052,75 @@ public class System {
     private static void discardMatchingFreeformRequest(Intent intent, String callingPackage, int launchUser) {
         synchronized (freeformRequestLock) {
             FreeformRequest request = pendingFreeformRequest;
-            if (request == null || request.componentName == null) return;
-            if (!"com.android.systemui".equals(callingPackage)) return;
+            if (request == null || request.componentName == null) {
+                logFreeform("consume skip mode=nativeAlreadyFreeform reason=pending_empty_or_legacy callerKind="
+                        + FreeformRequestPolicy.callerKind(callingPackage) + " targetShape="
+                        + freeformIntentShape(intent));
+                return;
+            }
+            if (!"com.android.systemui".equals(callingPackage)) {
+                logFreeform("consume skip mode=nativeAlreadyFreeform reason=caller_mismatch pendingRetained=true");
+                return;
+            }
             if (!FreeformRequestPolicy.validComponentUserId(request.userId) || launchUser < 0
-                    || request.userId != launchUser) return;
-            if (!request.matches(intent, launchUser)) return;
+                    || request.userId != launchUser) {
+                logFreeform("consume blocked mode=nativeAlreadyFreeform reason=user_mismatch");
+                return;
+            }
+            if (!request.matches(intent, launchUser)) {
+                logFreeform("consume miss mode=nativeAlreadyFreeform reason=target_mismatch targetShape="
+                        + freeformIntentShape(intent));
+                return;
+            }
             pendingFreeformRequest = null;
-            logFreeform("consume stage=decision mode=component nativeAlreadyFreeform=true once=true cleared=true");
+            logFreeform("consume stage=decision mode=component nativeAlreadyFreeform=true matchBy="
+                    + (intent.getComponent() != null ? "component" : "implicitPackageAction")
+                    + " once=true cleared=true");
+        }
+    }
+
+    private static String freeformIntentShape(Intent intent) {
+        if (intent == null) return "unknown";
+        if (intent.getComponent() != null) return "component";
+        if (intent.getPackage() != null || intent.getAction() != null) return "implicitPackageAction";
+        return "unknown";
+    }
+
+    private static boolean hasPendingFreeformRequest() {
+        synchronized (freeformRequestLock) {
+            return pendingFreeformRequest != null;
         }
     }
 
     private static boolean shouldOpenInFreeForm(Intent intent, String callingPackage, int launchUser) {
-        if (intent == null || intent.getComponent() == null) return false;
+        if (intent == null) {
+            logFreeform("decide stage=shouldOpen result=false reason=target_unknown targetShape=unknown callerKind="
+                    + FreeformRequestPolicy.callerKind(callingPackage) + " launchUser=" + launchUser);
+            return false;
+        }
         final List<String> fwBlackList = new ArrayList<String>();
         fwBlackList.add("com.miui.home");
         fwBlackList.add("com.android.camera");
         fwBlackList.add("com.android.systemui");
-        String pkgName = intent.getComponent().getPackageName();
+        ComponentName launchedComponent = intent.getComponent();
+        String pkgName = launchedComponent != null ? launchedComponent.getPackageName() : intent.getPackage();
+        if (pkgName == null) {
+            logFreeform("decide stage=shouldOpen result=false reason=target_unknown targetShape="
+                    + freeformIntentShape(intent) + " callerKind="
+                    + FreeformRequestPolicy.callerKind(callingPackage) + " launchUser=" + launchUser);
+            return false;
+        }
         if (fwBlackList.contains(pkgName)) return false;
+        boolean pendingNow;
+        synchronized (freeformRequestLock) {
+            pendingNow = pendingFreeformRequest != null;
+        }
+        logFreeform("decide stage=shouldOpen callerKind=" + FreeformRequestPolicy.callerKind(callingPackage)
+                + " launchUser=" + launchUser + " targetKind=" + FreeformRequestPolicy.targetKind(pkgName)
+                + " targetShape=" + freeformIntentShape(intent) + " pending=" + pendingNow);
         boolean requested = consumeFreeformRequest(intent, callingPackage, launchUser);
         final boolean openFwWhenShare = MainModule.mPrefs.getBoolean("system_fw_forcein_actionsend");
-        String compClassName = intent.getComponent().getClassName();
+        String compClassName = launchedComponent != null ? launchedComponent.getClassName() : "";
         boolean shareAllowed = false;
         if (openFwWhenShare) {
             boolean whitelist = MainModule.mPrefs.getBoolean("system_fw_forcein_actionsend_in_whitelist");
@@ -4116,6 +4185,7 @@ public class System {
                                     return;
                                 }
                                 String component = intent.getStringExtra("component");
+                                String launchAction = intent.getStringExtra("launchAction");
                                 int userId = intent.getIntExtra("userId", -1);
                                 long ttl;
                                 if (component == null) {
@@ -4139,7 +4209,8 @@ public class System {
                                             + " ttlMs=" + ttl + " senderAuth=identitySharedUid senderUid=" + senderUid
                                             + " once=true");
                                 }
-                                FreeformRequest request = new FreeformRequest(pkgName, component, userId,
+                                FreeformRequest request = new FreeformRequest(pkgName, component,
+                                        component == null ? null : launchAction, userId,
                                         android.os.SystemClock.uptimeMillis() + ttl);
                                 synchronized (freeformRequestLock) {
                                     pendingFreeformRequest = request;
@@ -4164,23 +4235,34 @@ public class System {
                 String.class, Intent.class, int.class, String.class, new MethodHook() {
             @Override
             protected void after(MethodHookParam param) throws Throwable {
+                Intent hookedIntent = param.getArgs().length > 1 && param.getArgs()[1] instanceof Intent
+                        ? (Intent) param.getArgs()[1] : null;
+                int hookedUser = param.getArgs().length > 2 && param.getArgs()[2] instanceof Integer
+                        ? (Integer) param.getArgs()[2] : -1;
+                String hookedKind = "unknown";
+                if (hookedIntent != null) {
+                    ComponentName c = hookedIntent.getComponent();
+                    String p = c != null ? c.getPackageName() : hookedIntent.getPackage();
+                    if (p != null) hookedKind = FreeformRequestPolicy.targetKind(p);
+                }
+                boolean nativeResult = param.getResult() instanceof Boolean && (Boolean) param.getResult();
+                logFreeform("enter stage=securityCheck callerKind="
+                        + FreeformRequestPolicy.callerKind(freeformCallingPackage) + " launchUser=" + hookedUser
+                        + " targetKind=" + hookedKind + " targetShape=" + freeformIntentShape(hookedIntent)
+                        + " nativeResult=" + nativeResult);
                 if (freeformCallingPackage == null || "SkipCheck".equals(freeformCallingPackage)) {
+                    logFreeform("skip stage=securityCheck reason=caller_empty_or_skip");
                     return;
                 }
                 if (!"com.miui.packageinstaller".equals(freeformCallingPackage) && freeformCallingPackage.equals(param.getArgs()[0])) {
+                    logFreeform("skip stage=securityCheck reason=caller_equals_targetPackage");
                     return;
                 }
                 boolean openInFw = (boolean) param.getResult();
                 if (!openInFw) {
-                    Intent intent = (Intent) param.getArgs()[1];
-                    int launchUser = param.getArgs().length > 2 && param.getArgs()[2] instanceof Integer
-                            ? (Integer) param.getArgs()[2] : -1;
-                    openInFw = shouldOpenInFreeForm(intent, freeformCallingPackage, launchUser);
+                    openInFw = shouldOpenInFreeForm(hookedIntent, freeformCallingPackage, hookedUser);
                 } else {
-                    Intent intent = (Intent) param.getArgs()[1];
-                    int launchUser = param.getArgs().length > 2 && param.getArgs()[2] instanceof Integer
-                            ? (Integer) param.getArgs()[2] : -1;
-                    discardMatchingFreeformRequest(intent, freeformCallingPackage, launchUser);
+                    discardMatchingFreeformRequest(hookedIntent, freeformCallingPackage, hookedUser);
                 }
 //                XposedHelpers.log("actInfo: " + openInFw + " - " + param.getArgs()[0] +  " - " + freeformCallingPackage + " | " + param.getArgs()[1]);
                 param.setResult(openInFw);
@@ -4193,12 +4275,31 @@ public class System {
                 "com.android.server.wm.MiuiFreeformServiceImpl", loader, "checkStartActivityByFreeForm", new MethodHook() {
             @Override
             protected void before(MethodHookParam param) throws Throwable {
+                Object[] hookArgs = param.getArgs();
+                Intent hookedIntent = hookArgs.length > 1 && hookArgs[1] instanceof Intent
+                        ? (Intent) hookArgs[1] : null;
+                String hookedKind = "unknown";
+                if (hookedIntent != null) {
+                    ComponentName c = hookedIntent.getComponent();
+                    String p = c != null ? c.getPackageName() : hookedIntent.getPackage();
+                    if (p != null) hookedKind = FreeformRequestPolicy.targetKind(p);
+                }
+                boolean callerPresent = hookArgs.length > 6 && hookArgs[6] instanceof String;
+                boolean pendingNow = hasPendingFreeformRequest();
+                if (pendingNow || !"unsupported".equals(hookedKind)) {
+                    logFreeform("enter stage=freeformCheck callerKind="
+                            + FreeformRequestPolicy.callerKind(callerPresent ? (String) hookArgs[6] : null)
+                            + " targetKind=" + hookedKind + " targetShape=" + freeformIntentShape(hookedIntent)
+                            + " pending=" + pendingNow + " callerPresent=" + callerPresent
+                            + " argsLen=" + hookArgs.length);
+                }
                 if (param.getArgs()[1] != null) {
                     Object safeOptions = param.getArgs()[7];
                     if (safeOptions != null) {
                         ActivityOptions ao = (ActivityOptions) XposedHelpers.getObjectField(safeOptions, "mOriginalOptions");
                         if (ao != null && XposedHelpers.getIntField(ao, "mLaunchWindowingMode") == 5) {
                             freeformCallingPackage = "SkipCheck";
+                            logFreeform("skip stage=freeformCheck reason=originalOptionsAlreadyFreeform");
                             return;
                         }
                     }

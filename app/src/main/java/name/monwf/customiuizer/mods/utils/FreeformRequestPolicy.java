@@ -9,6 +9,7 @@ public final class FreeformRequestPolicy {
     public static final String PHONE_PACKAGE = "com.android.phone";
     public static final long COMPONENT_TTL_MS = 8000L;
     public static final long LEGACY_PACKAGE_TTL_MS = 3000L;
+    public static final long DEFERRED_LONGCLICK_DELAY_MS = 80L;
 
     private FreeformRequestPolicy() {}
 
@@ -41,5 +42,27 @@ public final class FreeformRequestPolicy {
     /** Caller identity must be shared by the framework and match the receiving system UID. */
     public static boolean trustedSender(int sentFromUid, int receiverUid) {
         return receiverUid >= 0 && sentFromUid == receiverUid;
+    }
+
+    public static String callerKind(String callingPackage) {
+        if (callingPackage == null) return "null";
+        if ("com.android.systemui".equals(callingPackage)) return "systemui";
+        if ("SkipCheck".equals(callingPackage)) return "skip";
+        return "other";
+    }
+
+    public static boolean launchedTargetMatches(String requestedPackage, String requestedComponent,
+                                                 String requestedAction, String launchedComponentPackage,
+                                                 String launchedComponentFlattened, String launchedPackage,
+                                                 String launchedAction) {
+        if (requestedPackage == null) return false;
+        if (launchedComponentPackage != null && launchedComponentFlattened != null) {
+            return requestedPackage.equals(launchedComponentPackage)
+                    && (requestedComponent == null || requestedComponent.equals(launchedComponentFlattened));
+        }
+        if (requestedComponent == null) return false;
+        // The native long-click intent for Settings toggles is implicit (package + action).
+        return requestedPackage.equals(launchedPackage) && requestedAction != null
+                && requestedAction.equals(launchedAction);
     }
 }

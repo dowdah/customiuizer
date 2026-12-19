@@ -5239,6 +5239,8 @@ public class SystemUI {
         }
     }
 
+    private static final ThreadLocal<Boolean> butianFreeformReplay = new ThreadLocal<>();
+
     private static void logFreeform(String message) {
         try {
             android.util.Log.e("ButianFreeform", "ButianFreeform " + message);
@@ -5257,6 +5259,10 @@ public class SystemUI {
         ModuleHelper.hookAllMethods("com.android.systemui.qs.tileimpl.QSTileImpl", lpparam.getClassLoader(), "handleLongClick", new MethodHook() {
             @Override
             protected void before(final MethodHookParam param) throws Throwable {
+                if (Boolean.TRUE.equals(butianFreeformReplay.get())) {
+                    logFreeform("replay stage=producer action=proceedNativeOriginal threadGuard=true");
+                    return;
+                }
                 Object longClickIntent = XposedHelpers.callMethod(param.getThisObject(), "getLongClickIntent");
                 if (longClickIntent != null) {
                     Intent intent = (Intent) longClickIntent;
@@ -5302,18 +5308,68 @@ public class SystemUI {
                     Intent bIntent = new Intent(ACTION_PREFIX + "SetFreeFormPackage");
                     bIntent.putExtra("package", pkgName);
                     bIntent.putExtra("component", flattened);
+                    bIntent.putExtra("launchAction", intent.getAction());
                     bIntent.putExtra("userId", userId);
                     bIntent.putExtra("token", SystemClock.uptimeMillis());
                     bIntent.setPackage("android");
+                    boolean sent = false;
                     try {
                         android.app.BroadcastOptions options = android.app.BroadcastOptions.makeBasic();
                         options.setShareIdentityEnabled(true);
                         mContext.sendBroadcast(bIntent, null, options.toBundle());
+                        sent = true;
                         logFreeform("send stage=request target=" + FreeformRequestPolicy.targetKind(pkgName)
                                 + " userId=" + userId + " ttlMs=" + ttl + " once=true senderAuth=sharedUid"
                                 + " identityShared=true launcherBehind=" + launcherBehind);
                     } catch (Throwable t) {
                         logFreeform("error stage=send exception=" + t.getClass().getName() + ":" + t.getMessage());
+                    }
+                    if (sent) {
+                        try {
+                            java.lang.reflect.Member member = param.getMember();
+                            if (!(member instanceof Method originalMethod)) {
+                                logFreeform("error stage=defer reason=member_not_method nativeImmediate=true");
+                                return;
+                            }
+                            originalMethod.setAccessible(true);
+                            final Object tile = param.getThisObject();
+                            final Object[] replayArgs = param.getArgs().clone();
+                            final long delayMs = FreeformRequestPolicy.DEFERRED_LONGCLICK_DELAY_MS;
+                            final long replayScheduledAt = SystemClock.uptimeMillis();
+                            Handler mainHandler = new Handler(Looper.getMainLooper());
+                            Runnable replay = new Runnable() {
+                                @Override
+                                public void run() {
+                                    long startedAt = SystemClock.uptimeMillis();
+                                    logFreeform("replay stage=producer action=invokeNativeOriginal delayElapsedMs="
+                                            + (startedAt - replayScheduledAt) + " once=true");
+                                    butianFreeformReplay.set(Boolean.TRUE);
+                                    try {
+                                        originalMethod.invoke(tile, replayArgs);
+                                        logFreeform("replay returned stage=producer target="
+                                                + FreeformRequestPolicy.targetKind(pkgName) + " elapsedMs="
+                                                + (SystemClock.uptimeMillis() - startedAt));
+                                    } catch (Throwable t) {
+                                        Throwable cause = t.getCause() != null ? t.getCause() : t;
+                                        logFreeform("error stage=replay exception=" + cause.getClass().getName()
+                                                + ":" + cause.getMessage());
+                                    } finally {
+                                        butianFreeformReplay.remove();
+                                    }
+                                }
+                            };
+                            if (mainHandler.postDelayed(replay, delayMs)) {
+                                param.returnAndSkip(null);
+                                logFreeform("defer stage=producer delayMs=" + delayMs
+                                        + " target=" + FreeformRequestPolicy.targetKind(pkgName)
+                                        + " nativeReturnSuppressed=true once=true");
+                            } else {
+                                logFreeform("error stage=defer reason=post_failed nativeImmediate=true");
+                            }
+                        } catch (Throwable t) {
+                            logFreeform("error stage=defer exception=" + t.getClass().getName() + ":" + t.getMessage()
+                                    + " nativeImmediate=true");
+                        }
                     }
                 }
             }
