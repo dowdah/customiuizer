@@ -26,6 +26,12 @@ public final class PrefLookup {
         return lookupString(prefs, key, defValue).value;
     }
 
+    public static boolean containsKey(Map<String, ?> prefs, String key) {
+        if (prefs == null || key == null) return false;
+        String plain = key.startsWith(PREFIX) ? key.substring(PREFIX.length()) : key;
+        return prefs.containsKey(PREFIX + plain) || prefs.containsKey(plain);
+    }
+
     public static StringLookup lookupString(Map<String, ?> prefs, String key, String defValue) {
         if (prefs == null || key == null) return fallback(defValue);
         String plain = key.startsWith(PREFIX) ? key.substring(PREFIX.length()) : key;

@@ -56,6 +56,8 @@ public class PrefLookupTest {
         assertEquals("HH:mm:ss", text.value);
         assertEquals("StringBuilder", text.valueType);
         assertEquals(8, text.length);
+        assertEquals(true, PrefLookup.containsKey(prefs, "system_cc_clock_customformat"));
+        assertEquals(false, PrefLookup.containsKey(prefs, "system_cc_missing"));
 
         Map<String, Object> numeric = new HashMap<>();
         numeric.put("pref_key_system_cc_clock_customformat", 123);

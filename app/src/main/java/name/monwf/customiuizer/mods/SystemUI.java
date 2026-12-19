@@ -125,11 +125,13 @@ import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHook;
 import name.monwf.customiuizer.mods.utils.ModuleHelper;
 import name.monwf.customiuizer.mods.utils.CollapseRule;
 import name.monwf.customiuizer.mods.utils.CustomTiles;
+import name.monwf.customiuizer.mods.utils.PrefLookup;
 import name.monwf.customiuizer.mods.utils.ResourceHooks;
 import name.monwf.customiuizer.mods.utils.SliderReadout;
 import name.monwf.customiuizer.mods.utils.StatusBarNetworkSpeed;
 import name.monwf.customiuizer.mods.utils.StepCounterController;
 import name.monwf.customiuizer.mods.utils.TileGrid;
+import name.monwf.customiuizer.mods.utils.TileColor;
 import name.monwf.customiuizer.mods.utils.TileStyle;
 import name.monwf.customiuizer.mods.utils.VolumeBlur;
 import name.monwf.customiuizer.mods.utils.XposedHelpers;
@@ -2180,10 +2182,12 @@ public class SystemUI {
         if (MainModule.mPrefs.getBoolean("system_cc_btandtorch_ascard")) {
             CCBluetoothAsCardHook(pluginLoader);
         }
-        if (MainModule.mPrefs.getBoolean("system_cc_tile_enabled_color")) {
-            CCTileColorHook();
+        boolean tileColors = MainModule.mPrefs.getBoolean("system_cc_tile_enabled_color");
+        boolean cardColors = MainModule.mPrefs.getBoolean("system_cc_card_enabled_color");
+        if (tileColors) {
+            CCTileColorHook(pluginLoader);
         }
-        if (MainModule.mPrefs.getBoolean("system_cc_card_enabled_color")) {
+        if (tileColors || cardColors) {
             CCCardColorHook(pluginLoader);
         }
         if (MainModule.mPrefs.getBoolean("system_cc_slider_color_enable")) {
@@ -2783,27 +2787,94 @@ public class SystemUI {
             if (!hooked) throw new IllegalStateException("QSController.getCardStyleTileSpecs unavailable");
         });
     }
-    public static void CCTileColorHook() {
-        int customColor = MainModule.mPrefs.getInt("system_cc_tile_enabled_color_custom", 0xff277af7);
+    private static void tintTileBackground(Object drawable, int color) {
+        if (drawable instanceof GradientDrawable gradient) {
+            gradient.setColor(TileColor.argb(color));
+        } else if (drawable instanceof Drawable other) {
+            other.setTint(TileColor.argb(color));
+        }
+    }
+
+    private static void setEnabledTileIconColor(Object iconView, int color) {
+        for (String field : new String[] {
+                "defaultIconColor", "paperModeTileIconColor", "miuiFlashlightTileIconColor",
+                "powerSaferTileIconColor", "quietModeTileIconColor", "autoBrightnessTileIconColor",
+                "miuiCellularTileIconColor", "muteTileIconColor"
+        }) {
+            XposedHelpers.setIntField(iconView, field, color);
+        }
+    }
+
+    public static void CCTileColorHook(ClassLoader pluginLoader) {
+        int customColor = TileColor.argb(MainModule.mPrefs.getInt("system_cc_tile_enabled_color_custom", 0xff277af7));
         MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_enabled_color", customColor);
         MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_warning_color", customColor);
 
-        int iconColor = MainModule.mPrefs.getInt("system_cc_tile_enabled_iconcolor_custom", 0xffffffff);
-        MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_icon_enabled_color", iconColor);
-        MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_miui_cellular_icon_enabled_color", iconColor);
-        MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_miui_flashlight_icon_enabled_color", iconColor);
-        MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_auto_brightness_icon_enabled_color", iconColor);
+        boolean explicitIcon = PrefLookup.containsKey(MainModule.mPrefs, "system_cc_tile_enabled_iconcolor_custom");
+        int requestedIcon = MainModule.mPrefs.getInt("system_cc_tile_enabled_iconcolor_custom", 0xffffffff);
+        int iconColor = TileColor.iconColor(customColor, requestedIcon, explicitIcon);
+        boolean cardColorEnabled = MainModule.mPrefs.getBoolean("system_cc_card_enabled_color");
+        int cardColor = TileColor.cardBackground(cardColorEnabled,
+                MainModule.mPrefs.getInt("system_cc_card_enabled_color_custom", 0xff3482ff),
+                TileColor.NATIVE_CARD_ENABLED);
+        boolean explicitCardIcon = cardColorEnabled
+                && PrefLookup.containsKey(MainModule.mPrefs, "system_cc_card_enabled_iconcolor_custom");
+        int cardIconColor = TileColor.iconColor(cardColor,
+                MainModule.mPrefs.getInt("system_cc_card_enabled_iconcolor_custom", 0xffffffff), explicitCardIcon);
+        XposedHelpers.log("Nuwa CC colors tileBg=" + TileColor.hex(customColor) + " tileIcon=" + TileColor.hex(iconColor)
+                + " tileIconExplicit=" + explicitIcon + " cardBg=" + TileColor.hex(cardColor)
+                + " cardIcon=" + TileColor.hex(cardIconColor));
+
+        installPanelFeature(pluginLoader, "cc-tile-colors", () -> {
+            boolean bgHooked = ModuleHelper.findAndHookMethodSilently(
+                    "miui.systemui.controlcenter.qs.tileview.QSTileItemIconView", pluginLoader,
+                    "getActiveBackgroundDrawable", "com.android.systemui.plugins.qs.QSTile$State",
+                    new MethodHook() {
+                        @Override
+                        protected void after(MethodHookParam param) {
+                            if (!XposedHelpers.getBooleanField(param.getThisObject(), "card")) {
+                                tintTileBackground(param.getResult(), customColor);
+                            }
+                        }
+                    });
+            boolean iconHooked = ModuleHelper.findAndHookMethodSilently(
+                    "miui.systemui.controlcenter.qs.tileview.QSTileItemIconView", pluginLoader,
+                    "updateResources", new MethodHook() {
+                        @Override
+                        protected void after(MethodHookParam param) {
+                            boolean compactCard = XposedHelpers.getBooleanField(param.getThisObject(), "card");
+                            setEnabledTileIconColor(param.getThisObject(), compactCard ? cardIconColor : iconColor);
+                        }
+                    });
+            if (!bgHooked || !iconHooked) {
+                throw new IllegalStateException("QSTileItemIconView color hooks unavailable");
+            }
+        });
     }
+
     public static void CCCardColorHook(ClassLoader pluginLoader) {
-        int customColor = MainModule.mPrefs.getInt("system_cc_card_enabled_color_custom", 0xff3482ff);
-        MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_card_enabled_color", customColor);
+        boolean cardColorEnabled = MainModule.mPrefs.getBoolean("system_cc_card_enabled_color");
+        int customColor = TileColor.argb(MainModule.mPrefs.getInt("system_cc_card_enabled_color_custom", 0xff3482ff));
+        int cardColor = TileColor.cardBackground(cardColorEnabled, customColor, TileColor.NATIVE_CARD_ENABLED);
+        boolean explicitIcon = cardColorEnabled
+                && PrefLookup.containsKey(MainModule.mPrefs, "system_cc_card_enabled_iconcolor_custom");
+        int iconColor = TileColor.iconColor(cardColor,
+                MainModule.mPrefs.getInt("system_cc_card_enabled_iconcolor_custom", 0xffffffff), explicitIcon);
 
-        int primaryColor = MainModule.mPrefs.getInt("system_cc_card_enabled_primary_textcolor", 0xffffffff);
-        MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_card_primary_text_enabled_color", primaryColor);
-        int secondaryColor = MainModule.mPrefs.getInt("system_cc_card_enabled_secondary_textcolor", 0x80ffffff);
-        MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_card_secondary_text_enabled_color", secondaryColor);
+        if (cardColorEnabled) {
+            MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_card_enabled_color", customColor);
+            boolean explicitPrimary = PrefLookup.containsKey(MainModule.mPrefs, "system_cc_card_enabled_primary_textcolor");
+            int primaryColor = explicitPrimary
+                    ? TileColor.argb(MainModule.mPrefs.getInt("system_cc_card_enabled_primary_textcolor", 0xffffffff))
+                    : TileColor.readableForeground(cardColor);
+            boolean explicitSecondary = PrefLookup.containsKey(MainModule.mPrefs, "system_cc_card_enabled_secondary_textcolor");
+            int secondaryColor = explicitSecondary
+                    ? TileColor.argb(MainModule.mPrefs.getInt("system_cc_card_enabled_secondary_textcolor", 0x80ffffff))
+                    : TileColor.secondaryText(primaryColor);
+            MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_card_primary_text_enabled_color", primaryColor);
+            MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_card_secondary_text_enabled_color", secondaryColor);
+        }
 
-        int iconColor = MainModule.mPrefs.getInt("system_cc_card_enabled_iconcolor_custom", 0xffffffff);
         installPanelFeature(pluginLoader, "cc-card-colors", () -> {
             boolean hooked = ModuleHelper.findAndHookMethodSilently(
                     "miui.systemui.controlcenter.qs.tileview.QSCardItemIconView", pluginLoader,
@@ -2815,6 +2886,17 @@ public class SystemUI {
                         }
                     });
             if (!hooked) throw new IllegalStateException("QSCardItemIconView.updateResources unavailable");
+            if (cardColorEnabled) {
+                boolean bgHooked = ModuleHelper.findAndHookMethodSilently(
+                        "miui.systemui.controlcenter.qs.tileview.QSCardItemView", pluginLoader,
+                        "updateDrawableBackground", boolean.class, new MethodHook() {
+                            @Override
+                            protected void after(MethodHookParam param) throws Throwable {
+                                tintTileBackground(XposedHelpers.getObjectField(param.getThisObject(), "enabledBg"), customColor);
+                            }
+                        });
+                if (!bgHooked) throw new IllegalStateException("QSCardItemView.updateDrawableBackground unavailable");
+            }
         });
     }
     public static void CCSliderColorHook() {
