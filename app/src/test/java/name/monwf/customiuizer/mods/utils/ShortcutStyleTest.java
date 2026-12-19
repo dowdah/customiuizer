@@ -23,4 +23,14 @@ public class ShortcutStyleTest {
         assertEquals(1f, ShortcutStyle.scale(-10), 0f);
         assertEquals("launcher_renameapps_list:com.x|.Main|1", ShortcutStyle.key("com.x", ".Main", 1));
     }
+
+    @Test
+    public void titleSizeOnlyActivatedAboveNativeDefault() {
+        assertEquals(0, ShortcutStyle.titleSizeSp(5));
+        assertEquals(0, ShortcutStyle.titleSizeSp(4));
+        assertEquals(0, ShortcutStyle.titleSizeSp(0));
+        assertEquals(0, ShortcutStyle.titleSizeSp(-1));
+        assertEquals(6, ShortcutStyle.titleSizeSp(6));
+        assertEquals(9, ShortcutStyle.titleSizeSp(9));
+    }
 }

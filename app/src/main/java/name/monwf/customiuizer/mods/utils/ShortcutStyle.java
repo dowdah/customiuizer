@@ -9,6 +9,11 @@ public final class ShortcutStyle {
         return (float) Math.sqrt(stored / 100f);
     }
 
+    /** Returns the selected title SP only when it exceeds the native default of 5. */
+    public static int titleSizeSp(int stored) {
+        return stored > 5 ? stored : 0;
+    }
+
     public static String key(String pkg, String activity, int userHash) {
         return "launcher_renameapps_list:" + pkg + "|" + activity + "|" + userHash;
     }

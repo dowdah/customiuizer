@@ -1074,7 +1074,176 @@ public class Launcher {
         }
     }
 
+    private static void logTitle(String message) {
+        try {
+            android.util.Log.e("ButianTitle", "ButianTitle " + message);
+        } catch (Throwable ignored) {
+        }
+        try {
+            XposedHelpers.log("ButianTitle " + message);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static int requestedTitleSizeSp() {
+        return ShortcutStyle.titleSizeSp(MainModule.mPrefs.getInt("launcher_titlefontsize", 5));
+    }
+
+    /** Applies only the user's selected SP value (> default 5); retains native size otherwise. */
+    private static boolean applyRequestedTitleSize(Object target, String path) {
+        int sp = requestedTitleSizeSp();
+        if (sp == 0) return false;
+        if (!(target instanceof TextView textView)) {
+            logTitle("skip path=" + path + " reason=target_not_TextView target="
+                    + (target == null ? "null" : target.getClass().getName()));
+            return false;
+        }
+        try {
+            float targetPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp,
+                    textView.getResources().getDisplayMetrics());
+            float before = textView.getTextSize();
+            boolean changed = Math.abs(before - targetPx) > 0.01f;
+            if (changed) textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+            Object logged = null;
+            try {
+                logged = XposedHelpers.getAdditionalInstanceField(textView, "butianTitleAppliedLogged");
+            } catch (Throwable ignored) {
+            }
+            if (changed || logged == null) {
+                try {
+                    XposedHelpers.setAdditionalInstanceField(textView, "butianTitleAppliedLogged", Boolean.TRUE);
+                } catch (Throwable ignored) {
+                }
+                logTitle("applied path=" + path + " target=" + textView.getClass().getName()
+                        + " unit=SP sp=" + sp + " beforePx=" + before + " afterPx=" + textView.getTextSize());
+            }
+            return true;
+        } catch (Throwable t) {
+            logTitle("apply error path=" + path + " exception=" + t.getClass().getName() + ":" + t.getMessage());
+            return false;
+        }
+    }
+
     public static void IconScaleHook(PackageReadyParam lpparam) {
+        // ShortcutIcon is a compound TextView with no mIconContainer; ItemIcon is com.miui.home.ItemIcon.
+        // Legacy hooks target absent fields/classes. Do not install them or distort native icon layout.
+        logTitle("iconScale unsupported=true oldHooksInstalled=false reason=ShortcutIconCompositeTextViewNoIconContainer"
+                + " nativeLayoutUntouched=true");
+    }
+
+    public static void TitleFontSizeHook(PackageReadyParam lpparam) {
+        final int requestedSp = requestedTitleSizeSp();
+        if (requestedSp == 0) {
+            logTitle("titleFontSize inactive requested<=5 native=true");
+            return;
+        }
+        logTitle("titleFontSize active=true requestedSP=" + requestedSp);
+        ClassLoader loader = lpparam.getClassLoader();
+
+        // Real workspace ItemIcon: mTitleView/getTitleView() is com.miui.home.icon.TitleTextView (a TextView).
+        boolean itemFinish = ModuleHelper.findAndHookMethodSilently("com.miui.home.ItemIcon", loader,
+                "onFinishInflate", new MethodHook() {
+                    @Override
+                    protected void after(MethodHookParam param) {
+                        Object title = ModuleHelper.getObjectFieldSilently(param.getThisObject(), "mTitleView");
+                        if (!(title instanceof TextView)) {
+                            title = ModuleHelper.callMethodSilently(param.getThisObject(), "getTitleView");
+                        }
+                        applyRequestedTitleSize(title, "ItemIcon.onFinishInflate(mTitleView)");
+                    }
+                });
+        boolean titleViewCtor = false;
+        try {
+            XposedHelpers.findAndHookConstructor("com.miui.home.icon.TitleTextView", loader,
+                    Context.class, AttributeSet.class, new MethodHook() {
+                        @Override
+                        protected void after(MethodHookParam param) {
+                            applyRequestedTitleSize(param.getThisObject(), "TitleTextView.<init>");
+                        }
+                    });
+            titleViewCtor = true;
+        } catch (Throwable t) {
+            logTitle("hook TitleTextView.<init> error=" + t.getClass().getName() + ":" + t.getMessage());
+        }
+        boolean titleViewReset = ModuleHelper.findAndHookMethodSilently("com.miui.home.icon.TitleTextView", loader,
+                "updateSizeOnIconSizeChanged", new MethodHook() {
+                    @Override
+                    protected void after(MethodHookParam param) {
+                        // Native update resets DeviceConfigs default first; reapply the selected SP.
+                        applyRequestedTitleSize(param.getThisObject(), "TitleTextView.updateSizeOnIconSizeChanged");
+                    }
+                });
+        logTitle("hooks ItemIcon.onFinishInflate(mTitleView)=" + itemFinish
+                + " TitleTextView.<init>=" + titleViewCtor + " TitleTextView.updateSizeOnIconSizeChanged=" + titleViewReset);
+
+        // Real launcher ShortcutIcon extends TextView: it draws compound icon + title itself, so size self.
+        boolean shortcutFinish = ModuleHelper.findAndHookMethodSilently("com.miui.home.launcher.ShortcutIcon", loader,
+                "onFinishInflate", new MethodHook() {
+                    @Override
+                    protected void after(MethodHookParam param) {
+                        applyRequestedTitleSize(param.getThisObject(), "ShortcutIcon.onFinishInflate(self)");
+                    }
+                });
+        boolean shortcutCreate = ModuleHelper.hookAllMethodsSilently("com.miui.home.launcher.ShortcutIcon", loader,
+                "createShortcutIcon", new MethodHook() {
+                    @Override
+                    protected void after(MethodHookParam param) {
+                        applyRequestedTitleSize(param.getResult(), "ShortcutIcon.createShortcutIcon(result)");
+                    }
+                });
+        boolean shortcutXml = ModuleHelper.hookAllMethodsSilently("com.miui.home.launcher.ShortcutIcon", loader,
+                "fromXml", new MethodHook() {
+                    @Override
+                    protected void after(MethodHookParam param) {
+                        applyRequestedTitleSize(param.getResult(), "ShortcutIcon.fromXml(result)");
+                    }
+                });
+        boolean shortcutUpdate = ModuleHelper.findAndHookMethodSilently("com.miui.home.launcher.ShortcutIcon", loader,
+                "updateSizeOnIconSizeChanged", new MethodHook() {
+                    @Override
+                    protected void after(MethodHookParam param) {
+                        // Native resets to DeviceConfigs default; reapply the user's SP value.
+                        applyRequestedTitleSize(param.getThisObject(), "ShortcutIcon.updateSizeOnIconSizeChanged");
+                    }
+                });
+        boolean shortcutTitleSize = ModuleHelper.findAndHookMethodSilently("com.miui.home.launcher.ShortcutIcon", loader,
+                "updateTitleSize", new MethodHook() {
+                    @Override
+                    protected void before(MethodHookParam param) {
+                        // Native updateTitleSize resets non-default text size to the default on every measure.
+                        int sp = requestedTitleSizeSp();
+                        if (sp == 0) return;
+                        applyRequestedTitleSize(param.getThisObject(), "ShortcutIcon.updateTitleSize");
+                        param.returnAndSkip(null);
+                    }
+                });
+        boolean shortcutMeasure = ModuleHelper.findAndHookMethodSilently("com.miui.home.launcher.ShortcutIcon", loader,
+                "onMeasure", int.class, int.class, new MethodHook() {
+                    @Override
+                    protected void after(MethodHookParam param) {
+                        // Final fallback if the private updateTitleSize was inlined into onMeasure by R8.
+                        applyRequestedTitleSize(param.getThisObject(), "ShortcutIcon.onMeasure(self)");
+                    }
+                });
+        logTitle("hooks ShortcutIcon.onFinishInflate(self)=" + shortcutFinish
+                + " createShortcutIcon=" + shortcutCreate + " fromXml=" + shortcutXml
+                + " updateSizeOnIconSizeChanged=" + shortcutUpdate
+                + " updateTitleSize=" + shortcutTitleSize + " onMeasure=" + shortcutMeasure);
+        if (!itemFinish || !titleViewReset || !shortcutTitleSize || !shortcutMeasure) {
+            logTitle("titleFontSize requiredHookIncomplete=true itemFinish=" + itemFinish
+                    + " titleViewReset=" + titleViewReset + " shortcutTitleSize=" + shortcutTitleSize
+                    + " shortcutMeasure=" + shortcutMeasure);
+        }
+    }
+
+    public static void TitleTopMarginHook(PackageReadyParam lpparam) {
+        // ItemIcon titles are measured by TitleTextView.onMeasure (native topMargin); ShortcutIcon owns
+        // its compound title in one TextView. Do not inject layout assumptions without device verification.
+        logTitle("titleTopMargin unsupported=true oldHooksInstalled=false"
+                + " reason=TitleTextViewManagedMarginAndShortcutIconCompoundTitle nativeLayoutUntouched=true");
+    }
+
+    private static void IconScaleLegacyDisabled(PackageReadyParam lpparam) {
         ModuleHelper.findAndHookMethod("com.miui.home.launcher.ShortcutIcon", lpparam.getClassLoader(), "restoreToInitState", new MethodHook() {
             @Override
             protected void after(final MethodHookParam param) throws Throwable {
@@ -1196,7 +1365,7 @@ public class Launcher {
 //		});
     }
 
-    public static void TitleFontSizeHook(PackageReadyParam lpparam) {
+    private static void TitleFontSizeLegacyDisabled(PackageReadyParam lpparam) {
         ModuleHelper.findAndHookMethod("com.miui.home.launcher.ItemIcon", lpparam.getClassLoader(), "onFinishInflate", new MethodHook() {
             @Override
             protected void after(final MethodHookParam param) throws Throwable {
@@ -1235,7 +1404,7 @@ public class Launcher {
         });
     }
 
-    public static void TitleTopMarginHook(PackageReadyParam lpparam) {
+    private static void TitleTopMarginLegacyDisabled(PackageReadyParam lpparam) {
         ModuleHelper.findAndHookMethod("com.miui.home.launcher.ItemIcon", lpparam.getClassLoader(), "onFinishInflate", new MethodHook() {
             @Override
             protected void after(final MethodHookParam param) throws Throwable {
