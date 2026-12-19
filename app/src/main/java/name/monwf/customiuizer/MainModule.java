@@ -38,6 +38,7 @@ import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHook;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHookParam;
 import name.monwf.customiuizer.mods.utils.ModuleHelper;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper;
+import name.monwf.customiuizer.mods.utils.PrefLookup;
 import name.monwf.customiuizer.mods.utils.ResourceHooks;
 import name.monwf.customiuizer.mods.utils.XposedHelpers;
 import name.monwf.customiuizer.utils.ChargingWakePolicy;
@@ -320,8 +321,8 @@ public class MainModule extends XposedModule {
                 || mPrefs.getBoolean("system_cc_hidedate")
                 || mPrefs.getBoolean("system_drawer_hidedate")
                 || mPrefs.getBoolean("system_statusbaricons_clock")
-                || mPrefs.getString("system_cc_dateformat", "").length() > 0
-                || mPrefs.getString("system_drawer_dateformat", "").length() > 0
+                || PrefLookup.getString(mPrefs, "system_cc_dateformat", "").length() > 0
+                || PrefLookup.getString(mPrefs, "system_drawer_dateformat", "").length() > 0
             ) System.StatusBarClockTweakHook(lpparam);
             if (mPrefs.getBoolean("system_cc_clocktweak")
                 || mPrefs.getBoolean("system_qs_force_systemfonts")

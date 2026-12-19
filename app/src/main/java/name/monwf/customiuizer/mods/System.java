@@ -136,6 +136,7 @@ import name.monwf.customiuizer.mods.utils.ControlCenterClock;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper.MethodHook;
 import name.monwf.customiuizer.mods.utils.ModuleHelper;
 import name.monwf.customiuizer.mods.utils.PanelClock;
+import name.monwf.customiuizer.mods.utils.PrefLookup;
 import name.monwf.customiuizer.mods.utils.ResourceConstants;
 import name.monwf.customiuizer.mods.utils.ResourceHooks;
 import name.monwf.customiuizer.mods.utils.TileAction;
@@ -621,6 +622,23 @@ public class System {
         });
     }
 
+    private static final Set<String> sLoggedClockPrefs = new HashSet<>();
+
+    /** Reads clock prefs from the loaded remote map without assuming one key spelling/type. */
+    private static String getClockPrefString(String key, String defValue) {
+        PrefLookup.StringLookup hit = PrefLookup.lookupString(MainModule.mPrefs, key, defValue);
+        String signature = key + "->" + hit.matchedKey + ":" + hit.valueType + ":" + hit.length;
+        boolean shouldLog;
+        synchronized (sLoggedClockPrefs) {
+            shouldLog = sLoggedClockPrefs.add(signature);
+        }
+        if (shouldLog) {
+            XposedHelpers.log("Nuwa clock pref read key=" + key + " matched=" + hit.matchedKey
+                    + " type=" + hit.valueType + " len=" + hit.length);
+        }
+        return hit.value;
+    }
+
     private static void initClockStyle(TextView mClock, String clockName) {
         Resources res = mClock.getResources();
         String subKey = "statusbar";
@@ -629,7 +647,7 @@ public class System {
             subKey = "cc";
         }
         boolean enableCustomFormat = !statusBarClock || MainModule.mPrefs.getBoolean("system_" + subKey + "_clock_customformat_enable");
-        String customFormat = MainModule.mPrefs.getString("system_" + subKey + "_clock_customformat", "");
+        String customFormat = getClockPrefString("system_" + subKey + "_clock_customformat", "");
         boolean dualRows = enableCustomFormat && customFormat.contains("\n");
         if (statusBarClock) {
             float dimStep = 0.5f;
@@ -752,13 +770,13 @@ public class System {
 
     private static boolean getShowSeconds() {
         boolean sbShowSeconds = MainModule.mPrefs.getBoolean("system_statusbar_clock_show_seconds");
-        String customFormat = MainModule.mPrefs.getString("system_statusbar_clock_customformat", "");
+        String customFormat = getClockPrefString("system_statusbar_clock_customformat", "");
         boolean enableCustomFormat = MainModule.mPrefs.getBoolean("system_statusbar_clock_customformat_enable");
         return (enableCustomFormat && customFormat.contains("ss")) || (!enableCustomFormat && sbShowSeconds);
     }
 
     private static boolean getCCShowSeconds() {
-        String customFormat = MainModule.mPrefs.getString("system_cc_clock_customformat", "");
+        String customFormat = getClockPrefString("system_cc_clock_customformat", "");
         return customFormat.contains("ss");
     }
 
@@ -907,18 +925,18 @@ public class System {
                 Object mCalendar = XposedHelpers.getObjectField(mMiuiStatusBarClockController, "mCalendar");
                 String timeFmt = null;
                 if ("ccClock".equals(clockName) || "ccDate".equals(clockName)) {
-                    String ccTimeFormat = MainModule.mPrefs.getString("system_cc_clock_customformat", "");
-                    String ccDateFormat = hideDateView ? "" : MainModule.mPrefs.getString("system_cc_dateformat", "");
+                    String ccTimeFormat = getClockPrefString("system_cc_clock_customformat", "");
+                    String ccDateFormat = hideDateView ? "" : getClockPrefString("system_cc_dateformat", "");
                     timeFmt = PanelClock.pattern(clockName, ccClockTweak, ccTimeFormat, ccDateFormat);
                 }
                 else if ("drawerDate".equals(clockName)) {
-                    String drawerDateFormat = MainModule.mPrefs.getString("system_drawer_dateformat", "");
+                    String drawerDateFormat = getClockPrefString("system_drawer_dateformat", "");
                     if (drawerDateFormat.length() > 0) {
                         timeFmt = drawerDateFormat;
                     }
                 }
                 else if ("clock".equals(clockName) && statusbarClockTweak) {
-                    String customFormat = MainModule.mPrefs.getString("system_statusbar_clock_customformat", "");
+                    String customFormat = getClockPrefString("system_statusbar_clock_customformat", "");
                     boolean enableCustomFormat = MainModule.mPrefs.getBoolean("system_statusbar_clock_customformat_enable");
                     enableCustomFormat = enableCustomFormat && (customFormat.length() > 0);
                     if (enableCustomFormat) {
@@ -1137,7 +1155,7 @@ public class System {
             } catch (Throwable ignored) {
             }
             final Object controllerRef = clockController;
-            final String customFormat = MainModule.mPrefs.getString("system_cc_clock_customformat", "");
+            final String customFormat = getClockPrefString("system_cc_clock_customformat", "");
             final TextView clock = new TextView(context);
             clock.setId(View.generateViewId());
             clock.setIncludeFontPadding(false);
