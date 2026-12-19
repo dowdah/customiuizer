@@ -44,4 +44,20 @@ public class TileActionTest {
         assertEquals(0, TileAction.hapticAttributeFlags(false));
         assertEquals(2, TileAction.hapticAttributeFlags(true));
     }
+
+    @Test
+    public void recognizesOnlyNativeTileClickFramesForPopupReplacement() {
+        assertTrue(TileAction.isNativeTileClickFrame(
+                "miui.systemui.controlcenter.panel.main.qs.QSRecord$clickAction$1", "invoke"));
+        assertTrue(TileAction.isNativeTileClickFrame(
+                "miui.systemui.controlcenter.panel.secondary.brightness.BrightnessPanelTilesDelegate", "onClickInternal"));
+        assertEquals(false, TileAction.isNativeTileClickFrame(
+                "miui.systemui.controlcenter.panel.main.media.MediaPlayerController", "postClick"));
+        assertEquals(false, TileAction.isNativeTileClickFrame(
+                "miui.systemui.controlcenter.panel.main.devicecontrol.DeviceControlsEntryController", "click"));
+        assertEquals(false, TileAction.isNativeTileClickFrame(
+                "miui.systemui.controlcenter.panel.main.qs.QSRecord$longClickAction$1", "invoke"));
+        assertEquals(false, TileAction.isNativeTileClickFrame(
+                "miui.systemui.controlcenter.panel.secondary.brightness.BrightnessPanelTilesDelegate", "loadTileViews"));
+    }
 }

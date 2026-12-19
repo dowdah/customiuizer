@@ -744,11 +744,19 @@ public class Helpers {
                     .setUsage(VibrationAttributes.USAGE_TOUCH)
                     .setFlags(flags, TileAction.FLAG_BYPASS_USER_VIBRATION_INTENSITY_OFF)
                     .build();
-            XposedHelpers.callMethod(vibrator, "vibrate", effect, attributes, reason);
-            XposedHelpers.log("Nuwa tile haptic action=" + action + " effectId=" + effectId
+            String entry = "hidden";
+            try {
+                XposedHelpers.callMethod(vibrator, "vibrate", effect, attributes, reason);
+            } catch (Throwable hiddenError) {
+                XposedHelpers.log("Nuwa tile haptic hidden entry failed action=" + action
+                        + " error=" + hiddenError.getClass().getSimpleName());
+                entry = "public";
+                vibrator.vibrate(effect, attributes);
+            }
+            XposedHelpers.log("Nuwa tile haptic DELIVERED action=" + action + " effectId=" + effectId
                     + " intensity=" + TileAction.hapticIntensity(action) + " ignoreOff=" + ignoreOff
                     + " attrsFlags=" + flags + " attrsUsage=18 vibrator=" + vibrator.getClass().getSimpleName()
-                    + " reason=" + reason);
+                    + " entry=" + entry + " reason=" + reason);
             return true;
         } catch (Throwable t) {
             XposedHelpers.log("Nuwa tile haptic failed action=" + action + " effectId=" + effectId

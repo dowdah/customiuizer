@@ -43,4 +43,16 @@ public final class TileAction {
         return "TAG=haptic_feedback_config_strength;effectId=" + effectId
                 + ";intensity=" + hapticIntensity(action) + ";keyword=MIUI_SDK";
     }
+
+    /**
+     * Native call sites whose HapticFeedbackImpl.postClick() is the tile POP replaced by custom
+     * modes. Media/device-control/direct click haptics are deliberately not matched.
+     */
+    public static boolean isNativeTileClickFrame(String className, String methodName) {
+        if ("miui.systemui.controlcenter.panel.main.qs.QSRecord$clickAction$1".equals(className)) {
+            return "invoke".equals(methodName);
+        }
+        return "miui.systemui.controlcenter.panel.secondary.brightness.BrightnessPanelTilesDelegate".equals(className)
+                && "onClickInternal".equals(methodName);
+    }
 }

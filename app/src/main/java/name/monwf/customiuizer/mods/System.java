@@ -1722,7 +1722,6 @@ public class System {
             @Override
             protected void after(final MethodHookParam param) throws Throwable {
                 try {
-                    if (!SystemUI.isNativeTileClickHapticScope()) return;
                     Object mState = XposedHelpers.callMethod(param.getThisObject(), "getState");
                     int state = mState == null ? 0 : XposedHelpers.getIntField(mState, "state");
                     Context mContext = (Context) XposedHelpers.getObjectField(param.getThisObject(), "mContext");
@@ -1737,6 +1736,9 @@ public class System {
                         restricted = XposedHelpers.getBooleanField(mState, "isRestricted");
                     } catch (Throwable ignored) {
                     }
+                    XposedHelpers.log("Nuwa tile haptic click hook state=" + state + " mode=" + mode
+                            + " systemOn=" + systemOn + " ignore=" + ignoreSystem
+                            + " restricted=" + restricted + " action=" + action);
                     if (!restricted && (action == 2 || action == 3)) {
                         Helpers.performTileVibration(mContext, action, ignoreSystem);
                     }
