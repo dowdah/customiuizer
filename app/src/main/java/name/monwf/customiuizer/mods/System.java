@@ -4248,13 +4248,35 @@ public class System {
             } catch (Throwable t) {
                 logFreeform("warn stage=directFreeform getCustomFreeformRect error=" + t.getClass().getSimpleName());
             }
+            android.util.DisplayMetrics dm = context.getResources().getDisplayMetrics();
+            int displayWidth = dm.widthPixels;
+            int displayHeight = dm.heightPixels;
+            long displayArea = (long) displayWidth * (long) displayHeight;
+            int receivedWidth = bounds == null ? -1 : bounds.width();
+            int receivedHeight = bounds == null ? -1 : bounds.height();
+            long receivedArea = receivedWidth > 0 && receivedHeight > 0
+                    ? (long) receivedWidth * (long) receivedHeight : 0L;
+            double receivedPct = displayArea > 0 ? receivedArea * 100.0 / displayArea : 0.0;
+            boolean acceptedMiuiRect = bounds != null && displayArea > 0
+                    && receivedWidth > 0 && receivedHeight > 0
+                    && receivedWidth < displayWidth && receivedHeight < displayHeight
+                    && bounds.left >= 0 && bounds.top >= 0
+                    && bounds.right <= displayWidth && bounds.bottom <= displayHeight
+                    && receivedArea * 100L < displayArea * 95L;
+            logFreeform("boundsCheck stage=directFreeform display=" + displayWidth + "x" + displayHeight
+                    + " received=" + receivedWidth + "x" + receivedHeight + " receivedAreaPct=" + receivedPct
+                    + " acceptedMiuiRect=" + acceptedMiuiRect + " maxAreaPct=95.0");
             String boundsSource = "miuiCustomRect";
-            if (bounds == null || bounds.width() <= 0 || bounds.height() <= 0) {
-                android.util.DisplayMetrics dm = context.getResources().getDisplayMetrics();
-                int width = Math.max(1, Math.round(Math.min(dm.widthPixels, dm.heightPixels) * 0.72f));
-                int height = Math.max(1, Math.round(Math.max(dm.widthPixels, dm.heightPixels) * 0.58f));
-                int left = Math.max(0, (dm.widthPixels - width) / 2);
-                int top = Math.max(0, (dm.heightPixels - height) / 3);
+            if (!acceptedMiuiRect) {
+                if (displayWidth <= 0 || displayHeight <= 0) {
+                    logFreeform("error stage=directFreeform reason=invalid_display display="
+                            + displayWidth + "x" + displayHeight);
+                    return null;
+                }
+                int width = Math.max(1, Math.round(Math.min(displayWidth, displayHeight) * 0.72f));
+                int height = Math.max(1, Math.round(Math.max(displayWidth, displayHeight) * 0.58f));
+                int left = Math.max(0, (displayWidth - width) / 2);
+                int top = Math.max(0, (displayHeight - height) / 3);
                 bounds = new android.graphics.Rect(left, top, left + width, top + height);
                 boundsSource = "computedCenteredRect";
             }
@@ -4280,8 +4302,12 @@ public class System {
                 logFreeform("warn stage=directFreeform injector error=" + t.getClass().getSimpleName());
             }
             int mode = XposedHelpers.getIntField(options, "mLaunchWindowingMode");
+            long selectedArea = (long) bounds.width() * (long) bounds.height();
+            double selectedPct = displayArea > 0 ? selectedArea * 100.0 / displayArea : 0.0;
             logFreeform("builtDirect stage=directFreeform mode=" + mode + " normalFreeform=" + normal
                     + " boundsSource=" + boundsSource + " bounds=" + bounds.width() + "x" + bounds.height()
+                    + " display=" + displayWidth + "x" + displayHeight + " selectedAreaPct=" + selectedPct
+                    + " rect=[" + bounds.left + "," + bounds.top + "," + bounds.right + "," + bounds.bottom + "]"
                     + " scale=" + scale + " optionClass=" + options.getClass().getName());
             return mode == 5 ? options : null;
         } catch (Throwable t) {
