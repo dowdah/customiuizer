@@ -133,7 +133,6 @@ import name.monwf.customiuizer.mods.utils.StepCounterController;
 import name.monwf.customiuizer.mods.utils.TileGrid;
 import name.monwf.customiuizer.mods.utils.TileColor;
 import name.monwf.customiuizer.mods.utils.TileStyle;
-import name.monwf.customiuizer.mods.utils.TileAction;
 import name.monwf.customiuizer.mods.utils.VolumeBlur;
 import name.monwf.customiuizer.mods.utils.XposedHelpers;
 import name.monwf.customiuizer.utils.BatteryIndicator;
@@ -143,17 +142,6 @@ import name.monwf.customiuizer.utils.PrefMap;
 public class SystemUI {
     private final static String StatusBarCls = "com.android.systemui.statusbar.phone.CentralSurfacesImpl";
     private static final Map<ClassLoader, Set<String>> panelFeatures = new WeakHashMap<>();
-
-    private static final ThreadLocal<Long> tileHapticSuppressedAt = new ThreadLocal<>();
-
-    /** Consumed by System's QSTileImpl.click after-hook on the same thread. */
-    public static boolean consumeNativeTileHapticSuppression() {
-        Long at = tileHapticSuppressedAt.get();
-        tileHapticSuppressedAt.remove();
-        if (at == null) return false;
-        long age = android.os.SystemClock.uptimeMillis() - at;
-        return age >= 0 && age <= 100;
-    }
 
     /**
      * Installs one control-center feature at most once per live plugin loader. Failed installs
@@ -2161,7 +2149,6 @@ public class SystemUI {
     }
 
     public static void initControlCenter(ClassLoader pluginLoader) {
-        Helpers.logTileHaptic("initControlCenter entered");
         if (MainModule.mPrefs.getBoolean("system_nosilentvibrate")) {
             ModuleHelper.hookAllMethods("com.android.systemui.miui.volume.MiuiVolumeDialogImpl", pluginLoader, "vibrateH", HookerClassHelper.DO_NOTHING);
         }
@@ -2209,60 +2196,6 @@ public class SystemUI {
         if (MainModule.mPrefs.getBoolean("system_cc_collapse_after_clicked")) {
             CollpaseCCAfterStopSlideHook(pluginLoader);
         }
-        int qsHapticMode = MainModule.mPrefs.getStringAsInt("system_qshaptics", 1);
-        Helpers.logTileHaptic("initControlCenter qsHaptics mode=" + qsHapticMode);
-        if (qsHapticMode > 1) {
-            try {
-                QSHapticNativeClickHook(pluginLoader);
-            } catch (Throwable t) {
-                Helpers.logTileHaptic("initControlCenter native haptic install error=" + t.getClass().getName());
-            }
-        }
-    }
-
-    /**
-     * Custom light/strong modes replace the native tile POP instead of racing it. Keep the
-     * replacement at the native HapticFeedbackImpl.postClick() call itself and recognize the
-     * actual tile caller from its live stack frame; this avoids fragile synthetic-lambda hooks.
-     * Media/device-control haptics that also use postClick() or click() are not matched.
-     */
-    public static void QSHapticNativeClickHook(ClassLoader pluginLoader) {
-        Helpers.logTileHaptic("native postClick install begin mode="
-                + MainModule.mPrefs.getStringAsInt("system_qshaptics", 1));
-        installPanelFeature(pluginLoader, "qs-haptic-native-click", () -> {
-            boolean postHooked = ModuleHelper.findAndHookMethodSilently(
-                    "miui.systemui.util.HapticFeedbackImpl", pluginLoader, "postClick", new MethodHook() {
-                        @Override
-                        protected void before(MethodHookParam param) {
-                            int mode = MainModule.mPrefs.getStringAsInt("system_qshaptics", 1);
-                            if (mode <= 1) return;
-                            boolean tileCaller = false;
-                            for (StackTraceElement frame : Thread.currentThread().getStackTrace()) {
-                                if (TileAction.isNativeTileClickFrame(frame.getClassName(), frame.getMethodName())) {
-                                    tileCaller = true;
-                                    break;
-                                }
-                            }
-                            if (tileCaller) {
-                                tileHapticSuppressedAt.set(android.os.SystemClock.uptimeMillis());
-                                param.returnAndSkip(null);
-                                Helpers.logTileHaptic("native postClick suppressed mode=" + mode);
-                            } else {
-                                String top = "unknown";
-                                for (StackTraceElement frame : Thread.currentThread().getStackTrace()) {
-                                    if (frame.getClassName().startsWith("miui.systemui")) {
-                                        top = frame.getClassName() + "." + frame.getMethodName();
-                                        break;
-                                    }
-                                }
-                                Helpers.logTileHaptic("native postClick passthrough mode=" + mode + " caller=" + top);
-                            }
-                        }
-                    });
-            Helpers.logTileHaptic("native postClick install postClickHooked=" + postHooked);
-            if (!postHooked) throw new IllegalStateException("HapticFeedbackImpl.postClick unavailable");
-            Helpers.logTileHaptic("native tile-click POP replaced in custom modes");
-        });
     }
 
     public static void CCCarrierAndStepsHook(PackageReadyParam lpparam) {

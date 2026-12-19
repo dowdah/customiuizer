@@ -182,8 +182,75 @@ public class MainModule extends XposedModule {
         watchPreferenceChange();
     }
 
+    private static String diagPrefType(String key) {
+        try {
+            if (mPrefs == null) return "prefs-null";
+            if (!mPrefs.containsKey(key)) return "absent";
+            Object value = mPrefs.get(key);
+            if (value == null) return "null";
+            String text = String.valueOf(value).replace('\n', ' ').replace('\r', ' ');
+            if (text.length() > 32) text = text.substring(0, 32) + "...";
+            return value.getClass().getName() + "(" + text + ")";
+        } catch (Throwable t) {
+            return "error:" + t.getClass().getSimpleName();
+        }
+    }
+
+    private void diagPackageProbe(String point, PackageReadyParam param) {
+        String pkg = "?";
+        String first = "?";
+        String loader = "?";
+        String prefsSize = "?";
+        try {
+            pkg = param.getPackageName();
+            first = String.valueOf(param.isFirstPackage());
+            ClassLoader cl = param.getClassLoader();
+            loader = cl == null ? "null" : cl.getClass().getName();
+        } catch (Throwable t) {
+            loader = "error:" + t.getClass().getSimpleName();
+        }
+        try {
+            prefsSize = String.valueOf(mPrefs == null ? -1 : mPrefs.size());
+        } catch (Throwable ignored) {
+        }
+        String detail = "point=" + point + " pkg=" + pkg + " first=" + first
+                + " sdk=" + Build.VERSION.SDK_INT + " process=" + processName
+                + " prefsSize=" + prefsSize + " loader=" + loader
+                + " qshaptics=" + diagPrefType("pref_key_system_qshaptics")
+                + " qshaptics_ignore=" + diagPrefType("pref_key_system_qshaptics_ignore")
+                + " folder_cols=" + diagPrefType("pref_key_launcher_folder_cols")
+                + " folderwidth=" + diagPrefType("pref_key_launcher_folderwidth");
+        try {
+            android.util.Log.e("BU_DIAG", detail);
+        } catch (Throwable ignored) {
+        }
+        String line = "ts=" + java.lang.System.currentTimeMillis() + " " + detail;
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(
+                "/data/local/tmp/butian_diag.log", true)) {
+            out.write((line + "\n").getBytes("UTF-8"));
+            out.flush();
+        } catch (Throwable t) {
+            try {
+                android.util.Log.e("BU_DIAG", "file_error " + t.getClass().getName() + ":" + t.getMessage());
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     @Override
     public void onPackageReady(final PackageReadyParam lpparam) {
+        try {
+            android.util.Log.e("BU_DIAG", "entry");
+        } catch (Throwable ignored) {
+        }
+        try {
+            diagPackageProbe("entry", lpparam);
+        } catch (Throwable t) {
+            try {
+                android.util.Log.e("BU_DIAG", "entry_probe_error " + t.getClass().getName());
+            } catch (Throwable ignored) {
+            }
+        }
         if (Build.VERSION.SDK_INT != 36 || !lpparam.isFirstPackage()) return;
 
         String pkg = lpparam.getPackageName();
@@ -198,6 +265,10 @@ public class MainModule extends XposedModule {
 
         ModuleHelper.currentPackageName = lpparam.getPackageName();
         initPrefs();
+        try {
+            diagPackageProbe("after_initPrefs", lpparam);
+        } catch (Throwable ignored) {
+        }
 
         if ("com.miui.weather2".equals(pkg)) {
             WeatherLocationHook.install(lpparam);
@@ -439,41 +510,11 @@ public class MainModule extends XposedModule {
             if (!mPrefs.getString("system_shortcut_app", "").isEmpty()
                 || !mPrefs.getString("system_calendar_app", "").isEmpty()
                 || !mPrefs.getString("system_clock_app", "").isEmpty()) SystemUI.ReplaceShortcutAppHook(lpparam);
-            int qsHapticMode = mPrefs.getStringAsInt("system_qshaptics", 1);
-            if (qsHapticMode > 1) {
-                try {
-                    android.util.Log.e("ButianHaptic", "ButianHaptic MainModule primary register mode=" + qsHapticMode);
-                } catch (Throwable ignoredLog) {
-                }
-                try {
-                    Helpers.logTileHaptic("MainModule onPackageReady dispatch QSHapticHook mode=" + qsHapticMode);
-                    System.QSHapticHook(lpparam);
-                } catch (Throwable t) {
-                    Helpers.logTileHaptic("MainModule QSHapticHook dispatch error=" + t.getClass().getName());
-                }
-                try {
-                    android.util.Log.e("ButianHaptic", "ButianHaptic MainModule fallback register mode=" + qsHapticMode);
-                } catch (Throwable ignoredLog) {
-                }
-                try {
-                    ModuleHelper.hookAllMethods("com.android.systemui.qs.tileimpl.QSTileImpl",
-                            lpparam.getClassLoader(), "click", new MethodHook() {
-                                @Override
-                                protected void after(final MethodHookParam param) throws Throwable {
-                                    try {
-                                        android.util.Log.e("ButianHaptic",
-                                                "ButianHaptic fallback after invoked");
-                                    } catch (Throwable ignoredLog) {
-                                    }
-                                    System.dispatchQSHapticAfter(param, "fallback");
-                                }
-                            });
-                    Helpers.logTileHaptic("MainModule independent fallback hook registered mode=" + qsHapticMode);
-                } catch (Throwable t) {
-                    Helpers.logTileHaptic("MainModule fallback hook error=" + t.getClass().getName()
-                            + ":" + t.getMessage());
-                }
+            try {
+                diagPackageProbe("before_qshaptics_gate", lpparam);
+            } catch (Throwable ignored) {
             }
+            if (mPrefs.getStringAsInt("system_qshaptics", 1) > 1) System.QSHapticHook(lpparam);
             if (mPrefs.getBoolean("system_cc_collapse_after_clicked")) SystemUI.CollapseCCAfterClickHook(lpparam);
             if (mPrefs.getBoolean("system_cc_freeform_when_longclick")) SystemUI.LongClickTileOpenInFreeFormHook(lpparam);
 //            if (mPrefs.getBoolean("system_cc_switch_qsandnotification")) SystemUI.SwitchCCAndNotificationHook(lpparam);
@@ -692,6 +733,10 @@ public class MainModule extends XposedModule {
     }
 
     private void handleLoadLauncher(final PackageReadyParam lpparam) {
+        try {
+            diagPackageProbe("launcher_entry", lpparam);
+        } catch (Throwable ignored) {
+        }
         boolean closeOnLaunch = false;
         if (mPrefs.getInt("launcher_swipedown_action", 1) != 1 ||
                 mPrefs.getInt("launcher_swipeup_action", 1) != 1 ||

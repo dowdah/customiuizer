@@ -31,7 +31,6 @@ import android.os.Environment;
 import android.os.IBinder;
 import android.os.PowerManager.WakeLock;
 import android.os.VibrationEffect;
-import android.os.VibrationAttributes;
 import android.os.Vibrator;
 import android.text.Spannable;
 import android.text.SpannableStringBuilder;
@@ -71,7 +70,6 @@ import name.monwf.customiuizer.BuildConfig;
 import name.monwf.customiuizer.PrefsProvider;
 import name.monwf.customiuizer.R;
 import name.monwf.customiuizer.mods.utils.XposedHelpers;
-import name.monwf.customiuizer.mods.utils.TileAction;
 import name.monwf.customiuizer.prefs.PreferenceCategoryEx;
 
 @SuppressWarnings("WeakerAccess")
@@ -723,58 +721,6 @@ public class Helpers {
         if (context == null) return;
         HapticFeedbackUtil mHapticFeedbackUtil = new HapticFeedbackUtil(context, false);
         mHapticFeedbackUtil.performHapticFeedback(isStrong ? HapticFeedbackConstants.LONG_PRESS : HapticFeedbackConstants.VIRTUAL_KEY, ignoreOff);
-    }
-
-    /** Logcat-visible plus Xposed-log diagnostic for the quick-tile haptic repair path. */
-    public static void logTileHaptic(String message) {
-        try {
-            android.util.Log.e("ButianHaptic", "ButianHaptic " + message);
-        } catch (Throwable ignored) {
-        }
-        try {
-            XposedHelpers.log("ButianHaptic " + message);
-        } catch (Throwable ignored) {
-        }
-    }
-
-    /**
-     * Quick-tile custom haptics through the public Vibrator API: one explicit predefined effect
-     * (CLICK for light, HEAVY_CLICK for strong). ignoreOff attaches the framework bypass flag so
-     * an enabled custom mode can still request vibration when system haptics are switched off.
-     */
-    public static boolean performTileVibration(Context context, int action, boolean ignoreOff) {
-        int effectId = -1;
-        try {
-            if (context == null) {
-                logTileHaptic("failed action=" + action + " error=null-context");
-                return false;
-            }
-            effectId = TileAction.hapticEffectId(action);
-            if (effectId < 0) return false;
-            Vibrator vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
-            if (vibrator == null || !vibrator.hasVibrator()) {
-                logTileHaptic("failed action=" + action + " effectId=" + effectId + " error=no-vibrator");
-                return false;
-            }
-            int flags = TileAction.hapticAttributeFlags(ignoreOff);
-            VibrationEffect effect = VibrationEffect.createPredefined(effectId);
-            VibrationAttributes attributes = new VibrationAttributes.Builder()
-                    .setUsage(VibrationAttributes.USAGE_TOUCH)
-                    .setFlags(flags, TileAction.FLAG_BYPASS_USER_VIBRATION_INTENSITY_OFF)
-                    .build();
-            logTileHaptic("dispatch entry=public action=" + action + " effectId=" + effectId
-                    + " intensity=" + TileAction.hapticIntensity(action) + " ignoreOff=" + ignoreOff
-                    + " attrsFlags=" + flags + " attrsUsage=18 vibrator=" + vibrator.getClass().getSimpleName()
-                    + " method=public-vibrate(effect,attributes)");
-            vibrator.vibrate(effect, attributes);
-            logTileHaptic("public returned action=" + action + " effectId=" + effectId
-                    + " ignoreOff=" + ignoreOff + " attrsFlags=" + flags);
-            return true;
-        } catch (Throwable t) {
-            logTileHaptic("failed action=" + action + " effectId=" + effectId
-                    + " ignoreOff=" + ignoreOff + " error=" + t.getClass().getName() + ":" + t.getMessage());
-            return false;
-        }
     }
 
     public static void performCustomVibration(Context context, int vibration, String ownPattern) {

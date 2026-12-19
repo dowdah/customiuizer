@@ -1717,116 +1717,30 @@ public class System {
         });
     }
 
-    private static final Object qsHapticClaimLock = new Object();
-    private static Object qsHapticLastTarget;
-    private static long qsHapticLastClaimAt;
-
-    public static void dispatchQSHapticAfter(MethodHookParam param, String source) {
-        try {
-            android.util.Log.e("ButianHaptic", "ButianHaptic dispatch enter source=" + source);
-        } catch (Throwable ignored) {
-        }
-        try {
-            Object target = param.getThisObject();
-            Object mState = XposedHelpers.callMethod(target, "getState");
-            int state = mState == null ? 0 : XposedHelpers.getIntField(mState, "state");
-            Context mContext = (Context) XposedHelpers.getObjectField(target, "mContext");
-            if (mContext == null) {
-                Helpers.logTileHaptic("click skipped source=" + source + " reason=null-context");
-                return;
-            }
-            boolean ignoreSystem = MainModule.mPrefs.getBoolean("system_qshaptics_ignore");
-            int mode = MainModule.mPrefs.getStringAsInt("system_qshaptics", 1);
-            boolean systemOn = Settings.System.getInt(mContext.getContentResolver(),
-                    "haptic_feedback_enabled", 1) != 0;
-            int action = TileAction.haptic(mode, state, systemOn, ignoreSystem);
-            boolean restricted = false;
-            try {
-                restricted = XposedHelpers.getBooleanField(mState, "isRestricted");
-            } catch (Throwable ignored) {
-            }
-            Helpers.logTileHaptic("click action source=" + source + " state=" + state + " mode=" + mode
-                    + " systemOn=" + systemOn + " ignore=" + ignoreSystem
-                    + " restricted=" + restricted + " action=" + action);
-            if (!restricted && (action == 2 || action == 3)) {
-                long now = android.os.SystemClock.uptimeMillis();
-                boolean claim;
-                synchronized (qsHapticClaimLock) {
-                    claim = target != qsHapticLastTarget || now - qsHapticLastClaimAt >= 80;
-                    if (claim) {
-                        qsHapticLastTarget = target;
-                        qsHapticLastClaimAt = now;
-                    }
-                }
-                if (!claim) {
-                    Helpers.logTileHaptic("duplicate callback ignored source=" + source + " action=" + action);
-                    return;
-                }
-                boolean nativeSuppressed = false;
-                try {
-                    nativeSuppressed = SystemUI.consumeNativeTileHapticSuppression();
-                } catch (Throwable t) {
-                    Helpers.logTileHaptic("native suppression state read error=" + t.getClass().getName());
-                }
-                if (nativeSuppressed) {
-                    Helpers.logTileHaptic("dispatch source=" + source + " action=" + action
-                            + " nativePopReplaced=true mode=immediate");
-                    Helpers.performTileVibration(mContext, action, ignoreSystem);
-                } else {
-                    final Context delayedContext = mContext;
-                    final int delayedAction = action;
-                    final boolean delayedIgnore = ignoreSystem;
-                    final String delayedSource = source;
-                    int delayMs = TileAction.NATIVE_POP_FALLBACK_DELAY_MS;
-                    Helpers.logTileHaptic("dispatch source=" + source + " action=" + action
-                            + " nativePopReplaced=false mode=delayed delayMs=" + delayMs);
-                    new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
-                        @Override
-                        public void run() {
-                            try {
-                                Helpers.logTileHaptic("delayed dispatch run source=" + delayedSource
-                                        + " action=" + delayedAction);
-                                Helpers.performTileVibration(delayedContext, delayedAction, delayedIgnore);
-                            } catch (Throwable t) {
-                                Helpers.logTileHaptic("delayed dispatch error=" + t.getClass().getName()
-                                        + ":" + t.getMessage());
-                            }
-                        }
-                    }, delayMs);
-                }
-            }
-        } catch (Throwable t) {
-            Helpers.logTileHaptic("click error source=" + source + " error="
-                    + t.getClass().getName() + ":" + t.getMessage());
-        }
-    }
-
     public static void QSHapticHook(PackageReadyParam lpparam) {
-        try {
-            android.util.Log.e("ButianHaptic", "ButianHaptic QSHapticHook enter mode="
-                    + MainModule.mPrefs.getStringAsInt("system_qshaptics", 1));
-        } catch (Throwable ignored) {
-        }
-        try {
-            ModuleHelper.hookAllMethods("com.android.systemui.qs.tileimpl.QSTileImpl", lpparam.getClassLoader(), "click", new MethodHook() {
-                @Override
-                protected void after(final MethodHookParam param) throws Throwable {
-                    try {
-                        android.util.Log.e("ButianHaptic", "ButianHaptic primary after invoked");
-                    } catch (Throwable ignoredLog) {
+        ModuleHelper.hookAllMethods("com.android.systemui.qs.tileimpl.QSTileImpl", lpparam.getClassLoader(), "click", new MethodHook() {
+            @Override
+            protected void after(final MethodHookParam param) throws Throwable {
+                try {
+                    Object mState = XposedHelpers.callMethod(param.getThisObject(), "getState");
+                    int state = mState == null ? 0 : XposedHelpers.getIntField(mState, "state");
+                    Context mContext = (Context) XposedHelpers.getObjectField(param.getThisObject(), "mContext");
+                    if (mContext == null) return;
+                    boolean ignoreSystem = MainModule.mPrefs.getBoolean("system_qshaptics_ignore");
+                    int mode = MainModule.mPrefs.getStringAsInt("system_qshaptics", 1);
+                    boolean systemOn = Settings.System.getInt(mContext.getContentResolver(),
+                            "haptic_feedback_enabled", 1) != 0;
+                    int action = TileAction.haptic(mode, state, systemOn, ignoreSystem);
+                    if (action == 2) {
+                        Helpers.performLightVibration(mContext, ignoreSystem);
+                    } else if (action == 3) {
+                        Helpers.performStrongVibration(mContext, ignoreSystem);
                     }
-                    dispatchQSHapticAfter(param, "primary");
+                } catch (Throwable t) {
+                    XposedHelpers.log("Quick tile haptic: " + t.getClass().getSimpleName());
                 }
-            });
-            Helpers.logTileHaptic("QSHapticHook registered via ModuleHelper.hookAllMethods mode="
-                    + MainModule.mPrefs.getStringAsInt("system_qshaptics", 1));
-        } catch (Throwable t) {
-            Helpers.logTileHaptic("QSHapticHook registration error=" + t.getClass().getName() + ":" + t.getMessage());
-            try {
-                XposedHelpers.log(t);
-            } catch (Throwable ignored) {
             }
-        }
+        });
     }
 
     public static void ShowNotificationsAfterUnlockHook(PackageReadyParam lpparam) {
