@@ -940,6 +940,12 @@
             android:defaultValue="false" />
 
 		<name.monwf.customiuizer.prefs.CheckBoxPreferenceEx
+			android:key="pref_key_system_fw_remember_global_window"
+			android:title="@string/system_fw_remember_global_window_title"
+			android:summary="@string/system_fw_remember_global_window_summ"
+			android:defaultValue="false" />
+
+		<name.monwf.customiuizer.prefs.CheckBoxPreferenceEx
 			android:key="pref_key_system_fw_noblacklist"
 			android:title="@string/system_fw_noblacklist_title"
 			android:summary="@string/system_fw_noblacklist_summ"

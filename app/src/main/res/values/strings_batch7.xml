@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="system_batteryindicator_charging_animation_title">Charging sweep animation</string>
+    <string name="system_batteryindicator_charging_animation_summ">Animate a highlight only over the filled battery bar while charging</string>
+    <string name="system_fw_remember_global_window_title">Remember ordinary floating window placement</string>
+    <string name="system_fw_remember_global_window_summ">Restore the last stable floating position per app, user and orientation for supported ordinary launches</string>
+</resources>

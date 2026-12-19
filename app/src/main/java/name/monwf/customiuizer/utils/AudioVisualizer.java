@@ -29,6 +29,7 @@ import java.io.File;
 
 import name.monwf.customiuizer.MainModule;
 import name.monwf.customiuizer.mods.utils.ModuleHelper;
+import name.monwf.customiuizer.mods.utils.VisualizerGate;
 import name.monwf.customiuizer.mods.utils.XposedHelpers;
 
 public class AudioVisualizer extends View {
@@ -55,6 +56,10 @@ public class AudioVisualizer extends View {
 	private boolean isOnCustomLockScreen = false;
 	private boolean mPlaying;
 	private boolean mDisplaying;
+	private boolean mDisposed = false;
+	private boolean mFeatureEnabled = false;
+	private boolean mControllerPlaying = false;
+	private int mGeneration = 0;
 	private int mOpaqueColor;
 	private int mColor;
 	private final Handler mHandler;
@@ -82,7 +87,7 @@ public class AudioVisualizer extends View {
 	private final Runnable randomizeColor = new Runnable() {
 		@Override
 		public void run() {
-			if (colorMode != ColorMode.DYNAMIC) return;
+			if (mDisposed || !mPlaying || mDisplaying == false || colorMode != ColorMode.DYNAMIC) return;
 			setColor(getRandomColor());
 			mHandler.removeCallbacks(randomizeColor);
 			mHandler.postDelayed(randomizeColor, randomizeInterval);
@@ -159,35 +164,91 @@ public class AudioVisualizer extends View {
 		}
 	};
 
-	private final Runnable mLinkVisualizer = new Runnable() {
-		@Override
-		public void run()  {
-			try {
-				mVisualizer = new Visualizer(0);
-				mVisualizer.setEnabled(false);
-				mVisualizer.setCaptureSize(Visualizer.getCaptureSizeRange()[1]);
-				mVisualizer.setScalingMode(Visualizer.SCALING_MODE_NORMALIZED);
-				mVisualizer.setDataCaptureListener(mVisualizerListener, Visualizer.getMaxCaptureRate(), false, true);
-				mVisualizer.setEnabled(true);
-			} catch (Throwable t){
-				XposedHelpers.log(t);
-			}
-
+	private void unlinkVisualizer() {
+		Visualizer current = mVisualizer;
+		mVisualizer = null;
+		if (current == null) return;
+		try {
+			current.setEnabled(false);
+		} catch (Throwable t) {
+			XposedHelpers.log(t);
 		}
-	};
-
-	private final Runnable mUnlinkVisualizer = new Runnable() {
-		@Override
-		public void run() {
-			if (mVisualizer != null) try {
-				mVisualizer.setEnabled(false);
-				mVisualizer.release();
-				mVisualizer = null;
-			} catch (Throwable t){
-				XposedHelpers.log(t);
-			}
+		try {
+			current.release();
+		} catch (Throwable t) {
+			XposedHelpers.log(t);
 		}
-	};
+	}
+
+	private void scheduleLinkVisualizer(final int generation) {
+		AsyncTask.execute(new Runnable() {
+			@Override
+			public void run() {
+				if (mDisposed || generation != mGeneration || !mPlaying || !mDisplaying) return;
+				unlinkVisualizer();
+				Visualizer created = null;
+				try {
+					created = new Visualizer(0);
+					created.setEnabled(false);
+					created.setCaptureSize(Visualizer.getCaptureSizeRange()[1]);
+					created.setScalingMode(Visualizer.SCALING_MODE_NORMALIZED);
+					created.setDataCaptureListener(mVisualizerListener, Visualizer.getMaxCaptureRate(), false, true);
+					if (mDisposed || generation != mGeneration || !mPlaying || !mDisplaying) {
+						created.release();
+						return;
+					}
+					mVisualizer = created;
+					created.setEnabled(true);
+				} catch (Throwable t) {
+					if (created != null) {
+						try {
+							created.release();
+						} catch (Throwable ignore) {}
+						if (mVisualizer == created) mVisualizer = null;
+					}
+					XposedHelpers.log(t);
+				}
+			}
+		});
+	}
+
+	private void scheduleUnlinkVisualizer(final int generation, final boolean immediate) {
+		Runnable release = new Runnable() {
+			@Override
+			public void run() {
+				if (generation == mGeneration && !mPlaying) unlinkVisualizer();
+			}
+		};
+		if (immediate) AsyncTask.execute(release);
+		else release.run();
+	}
+
+	private void stopVisualAnimations() {
+		mHandler.removeCallbacks(randomizeColor);
+		if (mVisualizerColorAnimator != null) {
+			mVisualizerColorAnimator.cancel();
+			mVisualizerColorAnimator = null;
+		}
+		if (mVisualizerGlowColorAnimator != null) {
+			mVisualizerGlowColorAnimator.cancel();
+			mVisualizerGlowColorAnimator = null;
+		}
+		for (ValueAnimator animator : mValueAnimators) animator.cancel();
+		animate().cancel();
+	}
+
+	/** Idempotently releases capture resources, animations, delayed work and bitmap references. */
+	public void dispose() {
+		if (mDisposed) return;
+		mDisposed = true;
+		mGeneration++;
+		mPlaying = false;
+		mDisplaying = false;
+		stopVisualAnimations();
+		unlinkVisualizer();
+		mArt = null;
+		mProcessedArt = null;
+	}
 
 	private void updateGlowPaint() {
 		mGlowPaint = new Paint(mPaint);
@@ -248,9 +309,15 @@ public class AudioVisualizer extends View {
 		updateRainbowColors();
 
 		mHandler = new Handler(context.getMainLooper());
+		mFeatureEnabled = MainModule.mPrefs.getBoolean("system_visualizer", false);
 		ModuleHelper.observePreferenceChange(new ModuleHelper.PreferenceObserver() {
 			public void onChange(String key) {
 				try {
+					if ("pref_key_system_visualizer".equals(key)) {
+						mFeatureEnabled = MainModule.mPrefs.getBoolean("system_visualizer", false);
+						updatePlaying();
+						return;
+					}
 					switch (key) {
 						case "pref_key_system_visualizer_animdur":
 							animDur = MainModule.mPrefs.getInt("system_visualizer_animdur", 65);
@@ -290,9 +357,11 @@ public class AudioVisualizer extends View {
 							break;
 						case "pref_key_system_visualizer_drawer":
 							showInDrawer = MainModule.mPrefs.getBoolean("system_visualizer_drawer", false);
+							updatePlaying();
 							break;
 						case "pref_key_system_visualizer_controller":
 							showWithControllerOnly = MainModule.mPrefs.getBoolean("system_visualizer_controller", false);
+							updatePlaying();
 							break;
 					}
 				} catch (Throwable t) {
@@ -312,9 +381,8 @@ public class AudioVisualizer extends View {
 
 	@Override
 	protected void onDetachedFromWindow() {
+		dispose();
 		super.onDetachedFromWindow();
-		mArt = null;
-		mProcessedArt = null;
 	}
 
 	@Override
@@ -386,6 +454,7 @@ public class AudioVisualizer extends View {
 	public void setPlaying(boolean playing) {
 		if (mPlaying != playing) {
 			mPlaying = playing;
+			mGeneration++;
 			checkStateChanged();
 		}
 	}
@@ -397,6 +466,7 @@ public class AudioVisualizer extends View {
 	private final PaletteAsyncListener paletteResult = new PaletteAsyncListener() {
 		@Override
 		public void onGenerated(Palette palette) {
+			if (mDisposed) return;
 			try {
 				int color = Color.TRANSPARENT;
 				color = palette.getLightVibrantColor(color);
@@ -451,7 +521,7 @@ public class AudioVisualizer extends View {
 		if (mColor == newColor) return;
 		mColor = newColor;
 		mOpaqueColor = color;
-		if (mVisualizer != null) {
+		if (mVisualizer != null && mDisplaying && mPlaying) {
 			if (mVisualizerColorAnimator != null) mVisualizerColorAnimator.cancel();
 			mVisualizerColorAnimator = ObjectAnimator.ofArgb(mPaint, "color", mPaint.getColor(), mColor);
 			mVisualizerColorAnimator.setStartDelay(Math.round(600 * animDur / 65f));
@@ -526,7 +596,12 @@ public class AudioVisualizer extends View {
 	}
 
 	public void updateViewState(boolean isPlaying, boolean isKeyguard, boolean isExpanded) {
-		isMusicPlaying = isPlaying;
+		updatePlaybackState(isPlaying, isPlaying, isKeyguard, isExpanded);
+	}
+
+	public void updatePlaybackState(boolean musicActive, boolean controllerPlaying, boolean isKeyguard, boolean isExpanded) {
+		isMusicPlaying = musicActive;
+		mControllerPlaying = controllerPlaying;
 		isOnKeyguard = isKeyguard;
 		isExpandedPanel = showInDrawer && !isOnKeyguard && isExpanded;
 		isOnCustomLockScreen = new File("/data/system/theme/lockscreen").exists();
@@ -539,19 +614,23 @@ public class AudioVisualizer extends View {
 	}
 
 	public void updateMusicArt(Bitmap art) {
+		if (mDisposed) return;
 		mArt = art;
 		updateColorMode();
 	}
 
 	public void updatePlaying() {
-		setPlaying(isScreenOn && isMusicPlaying && ((isOnKeyguard && (!isOnCustomLockScreen || showOnCustom)) || isExpandedPanel));
+		boolean surface = (isOnKeyguard && (!isOnCustomLockScreen || showOnCustom)) || isExpandedPanel;
+		setPlaying(!mDisposed && mFeatureEnabled
+				&& VisualizerGate.active(isScreenOn, isMusicPlaying, surface, showWithControllerOnly, mControllerPlaying));
 	}
 
 	private void checkStateChanged() {
 		if (mPlaying) {
 			if (!mDisplaying) {
 				mDisplaying = true;
-				AsyncTask.execute(mLinkVisualizer);
+				final int generation = mGeneration;
+				scheduleLinkVisualizer(generation);
 				mHandler.removeCallbacks(randomizeColor);
 				mHandler.postDelayed(randomizeColor, randomizeInterval);
 				animate().alpha(1.0f).withEndAction(null).setDuration(Math.round(800 * animDur / 65f));
@@ -559,17 +638,20 @@ public class AudioVisualizer extends View {
 		} else {
 			if (mDisplaying) {
 				mDisplaying = false;
-				mHandler.removeCallbacks(randomizeColor);
+				stopVisualAnimations();
+				final int generation = mGeneration;
 				if (isOnKeyguard) {
 					animate().alpha(0.0f).withEndAction(new Runnable() {
 						@Override
 						public void run() {
-							AsyncTask.execute(mUnlinkVisualizer);
+							if (!mDisposed && generation == mGeneration && !mPlaying) {
+								scheduleUnlinkVisualizer(generation, true);
+							}
 						}
 					}).setDuration(Math.round(600 * animDur / 65f));
 				} else {
 					setAlpha(0.0f);
-					AsyncTask.execute(mUnlinkVisualizer);
+					scheduleUnlinkVisualizer(generation, true);
 				}
 			}
 		}

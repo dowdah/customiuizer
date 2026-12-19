@@ -128,6 +128,8 @@ import name.monwf.customiuizer.MainModule;
 import name.monwf.customiuizer.R;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper;
 import name.monwf.customiuizer.mods.utils.AutoRange;
+import name.monwf.customiuizer.mods.utils.ShareWindow;
+import name.monwf.customiuizer.mods.utils.SplitRoute;
 import name.monwf.customiuizer.mods.utils.AlarmIconTiming;
 import name.monwf.customiuizer.mods.utils.ChannelTarget;
 import name.monwf.customiuizer.mods.utils.ControlCenterClock;
@@ -2451,20 +2453,28 @@ public class System {
     }
 
     private static AudioVisualizer audioViz = null;
+    private static ViewGroup audioVizHost = null;
     private static boolean isKeyguardShowing = false;
     private static boolean isNotificationPanelExpanded = false;
     private static MediaController mMediaController = null;
     private static void updateAudioVisualizerState(Context context) {
         if (audioViz == null || context == null) return;
         AudioManager am = (AudioManager)context.getSystemService(Context.AUDIO_SERVICE);
-        boolean isMusicPlaying = am != null && am.isMusicActive();
-        boolean isPlaying = false;
-        if (mMediaController == null || mMediaController.getPlaybackState() == null || mMediaController.getPlaybackState().getState() != PlaybackState.STATE_PLAYING) {
-            if (!audioViz.showWithControllerOnly) isPlaying = isMusicPlaying;
-        } else {
-            isPlaying = isMusicPlaying && mMediaController.getPlaybackState().getState() == PlaybackState.STATE_PLAYING;
+        boolean musicActive = am != null && am.isMusicActive();
+        PlaybackState state = mMediaController == null ? null : mMediaController.getPlaybackState();
+        boolean controllerPlaying = state != null && state.getState() == PlaybackState.STATE_PLAYING;
+        audioViz.updatePlaybackState(musicActive, controllerPlaying, isKeyguardShowing, isNotificationPanelExpanded);
+    }
+
+    private static void disposeAudioVisualizer() {
+        AudioVisualizer old = audioViz;
+        audioViz = null;
+        if (old != null) old.dispose();
+        ViewGroup host = audioVizHost;
+        audioVizHost = null;
+        if (host != null && host.getParent() instanceof ViewGroup parent) {
+            parent.removeView(host);
         }
-        audioViz.updateViewState(isPlaying, isKeyguardShowing, isNotificationPanelExpanded);
     }
     public static void AudioVisualizerHook(PackageReadyParam lpparam) {
         final boolean[] screenAndDoze = {false, false};
@@ -2476,11 +2486,14 @@ public class System {
                     XposedHelpers.log("AudioVisualizerHook", "Cannot find mNotificationPanel");
                     return;
                 }
+                if (audioVizHost != null && audioVizHost.getParent() == mNotificationPanel) return;
+                disposeAudioVisualizer();
 
                 Context mContext = mNotificationPanel.getContext();
                 ViewGroup visFrame = new FrameLayout(mContext);
                 visFrame.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 audioViz = new AudioVisualizer(mContext);
+                audioVizHost = visFrame;
                 audioViz.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.BOTTOM));
                 audioViz.setClickable(false);
                 visFrame.addView(audioViz);
@@ -2492,6 +2505,16 @@ public class System {
                 mNotificationPanel.addView(visFrame, order + 1);
             }
         });
+        ModuleHelper.findAndHookMethodSilently("com.android.systemui.shade.MiuiNotificationPanelViewController",
+                lpparam.getClassLoader(), "onViewDetachedFromWindow", View.class, new MethodHook() {
+                    @Override
+                    protected void after(final MethodHookParam param) throws Throwable {
+                        Object panel = ModuleHelper.getObjectFieldSilently(param.getThisObject(), "panelView");
+                        if (audioVizHost != null && audioVizHost.getParent() == panel) {
+                            disposeAudioVisualizer();
+                        }
+                    }
+                });
 
         ModuleHelper.findAndHookMethod("com.android.systemui.statusbar.phone.CentralSurfacesImpl", lpparam.getClassLoader(), "start", new MethodHook() {
             @Override
@@ -3650,37 +3673,37 @@ public class System {
         fwBlackList.add("com.android.systemui");
         String pkgName = intent.getComponent().getPackageName();
         if (fwBlackList.contains(pkgName)) return false;
-        boolean openInFw = consumeFreeformRequest(intent, callingPackage, launchUser);
+        boolean requested = consumeFreeformRequest(intent, callingPackage, launchUser);
         final boolean openFwWhenShare = MainModule.mPrefs.getBoolean("system_fw_forcein_actionsend");
         String compClassName = intent.getComponent().getClassName();
+        boolean shareAllowed = false;
         if (openFwWhenShare) {
             boolean whitelist = MainModule.mPrefs.getBoolean("system_fw_forcein_actionsend_in_whitelist");
-            boolean appInList = MainModule.mPrefs.getStringSet("system_fw_forcein_actionsend_apps").contains(pkgName);
-            if (whitelist ^ appInList) {
-                return openInFw;
-            }
-            if ("com.miui.packageinstaller".equals(pkgName) && compClassName.contains("InstallPrepareAlertActivity")) {
-                return true;
-            }
-            if (Intent.ACTION_SEND.equals(intent.getAction()) && !pkgName.equals(callingPackage)) {
-                openInFw = true;
-            }
-            else if ("com.tencent.mm".equals(pkgName) && (
-                compClassName.contains(".plugin.base.stub.WXEntryActivity")
-                || compClassName.contains(".plugin.base.stub.WXPayEntryActivity")
-                || compClassName.contains(".plugin.base.stub.WXCustomSchemeEntryActivity")
+            boolean listed = MainModule.mPrefs.getStringSet("system_fw_forcein_actionsend_apps").contains(pkgName);
+            boolean listedAllowed = whitelist ? listed : !listed;
+            if (listedAllowed && "com.miui.packageinstaller".equals(pkgName)
+                    && compClassName.contains("InstallPrepareAlertActivity")) {
+                shareAllowed = true;
+            } else if (listedAllowed && "com.tencent.mm".equals(pkgName) && (
+                    compClassName.contains(".plugin.base.stub.WXEntryActivity")
+                    || compClassName.contains(".plugin.base.stub.WXPayEntryActivity")
+                    || compClassName.contains(".plugin.base.stub.WXCustomSchemeEntryActivity")
             )) {
-                openInFw = true;
-            }
-            else if ("com.tencent.mobileqq".equals(pkgName) && (
-                compClassName.contains(".activity.JumpActivity")
-                || compClassName.contains(".activity.LoginActivity")
-                || compClassName.contains(".agent.AgentActivity")
+                shareAllowed = true;
+            } else if (listedAllowed && "com.tencent.mobileqq".equals(pkgName) && (
+                    compClassName.contains(".activity.JumpActivity")
+                    || compClassName.contains(".activity.LoginActivity")
+                    || compClassName.contains(".agent.AgentActivity")
             )) {
-                openInFw = true;
+                shareAllowed = true;
+            } else if (Intent.ACTION_SEND.equals(intent.getAction()) && intent.getComponent() != null) {
+                boolean sameApp = pkgName.equals(callingPackage);
+                shareAllowed = ShareWindow.allow(true, whitelist, listed, sameApp,
+                        !sameApp && launchUser >= 0 && !fwBlackList.contains(pkgName));
             }
         }
-        return openInFw;
+        // The one-shot tile request and share target policy are independent decisions.
+        return requested || shareAllowed;
     }
 
     public static void OpenAppInFreeFormHook(SystemServerStartingParam lpparam) {
@@ -3754,36 +3777,43 @@ public class System {
     }
 
     public static void MultiWindowPlusHook(SystemServerStartingParam lpparam) {
-        MainModule.resHooks.setThemeValueReplacement("android", "string-array", "miui_resize_black_list", ResourceConstants.module_resize_black_list);
-        Class <?> AtmClass = findClassIfExists("com.android.server.wm.ActivityTaskManagerServiceImpl", lpparam.getClassLoader());
-        if (AtmClass != null) {
-            ModuleHelper.findAndHookMethod(AtmClass, "updateResizeBlackList", Context.class, HookerClassHelper.DO_NOTHING);
-            ModuleHelper.findAndHookMethod(AtmClass, "getSplitScreenBlackListFromXml", HookerClassHelper.DO_NOTHING);
-            ModuleHelper.hookAllMethods(AtmClass, "inResizeBlackList", HookerClassHelper.returnConstant(false));
-        }
+        // Keep the system split/resize restriction lists intact. Per-task eligibility is
+        // decided by the launcher menu hook below, with native capability as the authority.
     }
 
     public static void MultiWindowPlusHook(PackageReadyParam lpparam) {
-        if (lpparam.getPackageName().equals("com.miui.home")) {
-            ModuleHelper.findAndHookMethodSilently("com.android.systemui.shared.recents.model.Task", lpparam.getClassLoader(), "isSupportSplit", HookerClassHelper.returnConstant(true));
-            ModuleHelper.hookAllMethods("com.miui.home.recents.views.RecentMenuView", lpparam.getClassLoader(), "onMessageEvent", new MethodHook() {
-                @Override
-                protected void after(final MethodHookParam param) throws Throwable {
-                    Handler mHandler = (Handler)XposedHelpers.getObjectField(param.getThisObject(), "mHandler");
-                    mHandler.postDelayed(new Runnable() {
-                        @Override
-                        public void run() {
-                            ImageView mMenuItemMultiWindow = (ImageView)XposedHelpers.getObjectField(param.getThisObject(), "mMenuItemMultiWindow");
-                            ImageView mMenuItemSmallWindow = (ImageView)XposedHelpers.getObjectField(param.getThisObject(), "mMenuItemSmallWindow");
-                            mMenuItemMultiWindow.setEnabled(true);
-                            mMenuItemMultiWindow.setImageAlpha(255);
-                            mMenuItemSmallWindow.setEnabled(true);
-                            mMenuItemSmallWindow.setImageAlpha(255);
+        if (!lpparam.getPackageName().equals("com.miui.home")) return;
+        ClassLoader loader = lpparam.getClassLoader();
+        String menuClass = "com.miui.home.recents.views.RecentMenuView";
+        ModuleHelper.findAndHookMethodSilently(menuClass, loader, "isSupportMultiWindow", new MethodHook() {
+            @Override
+            protected void after(final MethodHookParam param) {
+                boolean nativeSupported = Boolean.TRUE.equals(param.getResult());
+                param.setResult(SplitRoute.offer(
+                        MainModule.mPrefs.getBoolean("system_fw_splitscreen", false),
+                        nativeSupported, menuBoundToCurrentTask(param.getThisObject())));
+            }
+        });
+        ModuleHelper.findAndHookMethodSilently(menuClass, loader, "clickMultiWindowButton",
+                View.class, String.class, new MethodHook() {
+                    @Override
+                    protected void before(final MethodHookParam param) {
+                        if (!SplitRoute.offer(MainModule.mPrefs.getBoolean("system_fw_splitscreen", false),
+                                true, menuBoundToCurrentTask(param.getThisObject()))) {
+                            param.returnAndSkip(null);
                         }
-                    }, 200);
-                }
-            });
-        }
+                    }
+                });
+    }
+
+    private static boolean menuBoundToCurrentTask(Object menu) {
+        if (menu == null) return false;
+        Object task = ModuleHelper.getObjectFieldSilently(menu, "mTask");
+        Object taskView = ModuleHelper.getObjectFieldSilently(menu, "mTaskView");
+        if (task == null || task == ModuleHelper.NOT_EXIST_SYMBOL
+                || taskView == null || taskView == ModuleHelper.NOT_EXIST_SYMBOL) return false;
+        Object boundTask = ModuleHelper.callMethodSilently(taskView, "getTask");
+        return boundTask == task;
     }
 
     public static void MinimalNotificationViewHook(PackageReadyParam lpparam) {

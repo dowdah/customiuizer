@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.res.Configuration;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
@@ -23,6 +24,7 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
 import name.monwf.customiuizer.MainModule;
+import name.monwf.customiuizer.mods.utils.BatteryBarState;
 import name.monwf.customiuizer.mods.utils.ModuleHelper;
 import name.monwf.customiuizer.mods.utils.XposedHelpers;
 
@@ -50,12 +52,82 @@ public class BatteryIndicator extends androidx.appcompat.widget.AppCompatImageVi
     private boolean mCentered = false;
     private boolean mExpanded = false;
     private boolean mOnKeyguard = false;
+    private boolean mCharged = false;
+    private boolean mChargingAnimation = false;
+    private boolean mSweepActive = false;
+    private float mSweepPhase = 0f;
+    private final Paint mSweepPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private boolean mScreenshot = false;
     private boolean mBottom = false;
     private boolean mLimited = false;
     private int mTintColor = Color.argb(153, 0, 0, 0);
     private Object mStatusBar = null;
+    private BroadcastReceiver mReceiver = null;
+    private boolean mReceiverRegistered = false;
+
+    private final Runnable mSweepRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!mSweepActive) return;
+            mSweepPhase += 0.025f;
+            if (mSweepPhase > 1f) mSweepPhase = 0f;
+            invalidate();
+            postOnAnimation(this);
+        }
+    };
+
+    private void setSweepActive(boolean active) {
+        if (mSweepActive == active) return;
+        mSweepActive = active;
+        removeCallbacks(mSweepRunnable);
+        if (active) {
+            mSweepPhase = 0f;
+            postOnAnimation(mSweepRunnable);
+        } else {
+            mSweepPaint.setShader(null);
+            invalidate();
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        setSweepActive(false);
+        removeCallbacks(mSweepRunnable);
+        removeCallbacks(step);
+        mSweepPaint.setShader(null);
+        if (mReceiverRegistered && mReceiver != null) {
+            try {
+                getContext().unregisterReceiver(mReceiver);
+            } catch (Throwable ignore) {}
+            mReceiverRegistered = false;
+            mReceiver = null;
+        }
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        if (!mSweepActive || mDisplayWidth <= 0) return;
+        int level = Math.max(0, Math.min(100, mTesting ? mTestPowerLevel : mPowerLevel));
+        int displayPadding = Math.round(mPadding / 100f * mDisplayWidth);
+        int filledWidth = Math.round((mDisplayWidth - displayPadding * 2) * level / 100f);
+        if (filledWidth <= 0) return;
+        float left = mCentered ? (getWidth() - filledWidth) / 2f : getPaddingLeft() + displayPadding;
+        float right = left + filledWidth;
+        float band = Math.max(24f, filledWidth * 0.28f);
+        float centerX = left - band + mSweepPhase * (filledWidth + band * 2);
+        mSweepPaint.setShader(new LinearGradient(centerX - band, 0, centerX + band, 0,
+                new int[]{Color.TRANSPARENT, Color.argb(110, 255, 255, 255), Color.TRANSPARENT},
+                new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+        int top = getPaddingTop();
+        int bottom = Math.max(top + 1, getHeight() - getPaddingBottom());
+        canvas.save();
+        canvas.clipRect(left, top, right, bottom);
+        canvas.drawRect(left, top, right, bottom, mSweepPaint);
+        canvas.restore();
+    }
 
     enum ColorMode {
         DUMMY, DISCRETE, GRADUAL, RAINBOW
@@ -106,7 +178,7 @@ public class BatteryIndicator extends androidx.appcompat.widget.AppCompatImageVi
         if (MainModule.mPrefs.getBoolean("system_hidestatusbar_whenscreenshot")) {
             intentFilter.addAction("miui.intent.TAKE_SCREENSHOT");
         }
-        getContext().registerReceiver(new BroadcastReceiver() {
+        mReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
                 if ("miui.intent.TAKE_SCREENSHOT".equals(intent.getAction())) {
@@ -119,7 +191,9 @@ public class BatteryIndicator extends androidx.appcompat.widget.AppCompatImageVi
                     startTest();
                 }
             }
-        }, intentFilter, Context.RECEIVER_EXPORTED);
+        };
+        getContext().registerReceiver(mReceiver, intentFilter, Context.RECEIVER_EXPORTED);
+        mReceiverRegistered = true;
     }
 
     Runnable step = new Runnable() {
@@ -225,9 +299,11 @@ public class BatteryIndicator extends androidx.appcompat.widget.AppCompatImageVi
     }
 
     public void onBatteryLevelChanged(int powerLevel, boolean isCharging, boolean isCharged) {
-        if (this.mPowerLevel == powerLevel && this.mIsBeingCharged == isCharging && !isCharged) return;
+        if (this.mPowerLevel == powerLevel && this.mIsBeingCharged == (isCharging && !isCharged)
+                && this.mCharged == isCharged) return;
         this.mPowerLevel = powerLevel;
         this.mIsBeingCharged = isCharging && !isCharged;
+        this.mCharged = isCharged;
 //		if (isCharging != this.mIsCharged) {
 //			this.mIsCharged = isCharging;
 //			if (!this.mIsCharged)
@@ -271,7 +347,9 @@ public class BatteryIndicator extends androidx.appcompat.widget.AppCompatImageVi
             this.setVisibility(View.GONE);
         }
         else {
-            if (mLimited) this.setVisibility(mExpanded || mOnKeyguard ? mVisibility : View.GONE);
+            if (mVisibility != View.VISIBLE) this.setVisibility(View.GONE);
+            else if (mLimited) this.setVisibility(mExpanded || mOnKeyguard ? View.VISIBLE : View.GONE);
+            else this.setVisibility(View.VISIBLE);
         }
         clearAnimation();
         updateDrawable();
@@ -294,6 +372,7 @@ public class BatteryIndicator extends androidx.appcompat.widget.AppCompatImageVi
         mBottom = MainModule.mPrefs.getStringAsInt("system_batteryindicator_align", 1) == 2;
         mCentered = MainModule.mPrefs.getBoolean("system_batteryindicator_centered");
         mLimited = MainModule.mPrefs.getBoolean("system_batteryindicator_limitvis");
+        mChargingAnimation = MainModule.mPrefs.getBoolean("system_batteryindicator_charging_animation", false);
         mTransparency = MainModule.mPrefs.getInt("system_batteryindicator_transp", 0);
         mPadding = MainModule.mPrefs.getInt("system_batteryindicator_padding", 0);
         mVisibility = MainModule.mPrefs.getBoolean("system_batteryindicator") ? View.VISIBLE : View.GONE;
@@ -314,13 +393,13 @@ public class BatteryIndicator extends androidx.appcompat.widget.AppCompatImageVi
     protected void updateDrawable() {
         try {
             int level = this.mTesting ? this.mTestPowerLevel : this.mPowerLevel;
+            String role = BatteryBarState.colorRole(level, this.mLowLevel,
+                    !this.mTesting && (this.mIsPowerSave || this.mIsExtremePowerSave),
+                    !this.mTesting && this.mIsBeingCharged);
             int color = this.mFullColor;
-            if (!this.mTesting && this.mIsBeingCharged)
-                color = this.mChargingColor;
-            else if (!this.mTesting && (this.mIsPowerSave || this.mIsExtremePowerSave))
-                color = this.mPowerSaveColor;
-            else if (level <= this.mLowLevel)
-                color = this.mLowColor;
+            if ("CHARGE".equals(role)) color = this.mChargingColor;
+            else if ("SAVE".equals(role)) color = this.mPowerSaveColor;
+            else if ("LOW".equals(role)) color = this.mLowColor;
 
             ShapeDrawable shape = (ShapeDrawable)getDrawable();
             shape.setShaderFactory(null);
@@ -346,7 +425,7 @@ public class BatteryIndicator extends androidx.appcompat.widget.AppCompatImageVi
             int mDisplayPadding = Math.round(mPadding / 100f * this.mDisplayWidth);
 
             if (mColorMode == ColorMode.GRADUAL) {
-                color = level <= this.mLowLevel || (!this.mTesting && (this.mIsBeingCharged || this.mIsPowerSave || this.mIsExtremePowerSave)) ? color : (int)new ArgbEvaluator().evaluate(1f - (level - this.mLowLevel) / (100f - this.mLowLevel), color, mLowColor);
+                color = !"NORMAL".equals(role) ? color : (int)new ArgbEvaluator().evaluate(1f - (level - this.mLowLevel) / (100f - this.mLowLevel), color, mLowColor);
             } else if (mColorMode == ColorMode.RAINBOW) {
                 int steps = 15;
                 float jump = 300f / (float)steps;
@@ -398,6 +477,9 @@ public class BatteryIndicator extends androidx.appcompat.widget.AppCompatImageVi
                 shape.setIntrinsicWidth(mWidth + (mCentered ? 0 : (mDisplayPadding == 0 ? shadowPadding : 0)));
             }
 
+            boolean visible = getVisibility() == View.VISIBLE && mVisibility == View.VISIBLE && !mScreenshot;
+            boolean animationAllowed = mChargingAnimation && !mTesting;
+            setSweepActive(BatteryBarState.animate(animationAllowed, mIsBeingCharged, mCharged, visible));
             invalidate();
         } catch (Throwable t) {
             XposedHelpers.log(t);

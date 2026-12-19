@@ -477,6 +477,7 @@ public final class ScopeAudit {
         rules.add(rule("system_screenshot_overlay",
                 p -> bool(p, k("system_screenshot_overlay")), SYSTEM, SYSTEMUI));
         rules.add(flag("system_fw_forcein_actionsend", SYSTEM));
+        rules.add(flag("system_fw_remember_global_window", SYSTEM));
         rules.add(intGreater("controls_backlong_action", 1, 1, SYSTEM));
         rules.add(intGreater("controls_homelong_action", 1, 1, SYSTEM));
         rules.add(intGreater("controls_menulong_action", 1, 1, SYSTEM));
@@ -647,6 +648,7 @@ public final class ScopeAudit {
 
         // Battery, power menu and remaining SystemUI preferences in the same dispatch block.
         rules.add(flag("system_batteryindicator", SYSTEMUI));
+        rules.add(flag("system_batteryindicator_charging_animation", SYSTEMUI));
         rules.add(flag("system_visualizer", SYSTEMUI));
         rules.add(flag("system_charginginfo", SYSTEMUI));
         rules.add(flag("system_epm", SYSTEMUI));

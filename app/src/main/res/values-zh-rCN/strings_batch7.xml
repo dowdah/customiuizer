@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="system_batteryindicator_charging_animation_title">充电扫光动画</string>
+    <string name="system_batteryindicator_charging_animation_summ">充电时仅在电量条已填充区域显示流动高光</string>
+    <string name="system_fw_remember_global_window_title">记住普通小窗位置</string>
+    <string name="system_fw_remember_global_window_summ">按应用、用户和方向记住最后一次稳定的普通启动小窗位置</string>
+</resources>

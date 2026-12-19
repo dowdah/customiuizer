@@ -3413,10 +3413,17 @@ public class SystemUI {
                 Object sbWindowController = XposedHelpers.getObjectField(param.getThisObject(), "mStatusBarWindowController");
                 ViewGroup mStatusBarWindow = (ViewGroup) XposedHelpers.getObjectField(sbWindowController, "mStatusBarWindowView");
 
-                BatteryIndicator indicator = new BatteryIndicator(mContext);
-                mStatusBarWindow.addView(indicator);
-                indicator.setAdjustViewBounds(false);
-                indicator.init(param.getThisObject());
+                View tagged = mStatusBarWindow.findViewWithTag("butian_battery_indicator");
+                BatteryIndicator indicator;
+                if (tagged instanceof BatteryIndicator existing) {
+                    indicator = existing;
+                } else {
+                    indicator = new BatteryIndicator(mContext);
+                    indicator.setTag("butian_battery_indicator");
+                    mStatusBarWindow.addView(indicator);
+                    indicator.setAdjustViewBounds(false);
+                    indicator.init(param.getThisObject());
+                }
                 XposedHelpers.setAdditionalInstanceField(param.getThisObject(), "mBatteryIndicator", indicator);
                 Object mBatteryController = XposedHelpers.getObjectField(param.getThisObject(), "mBatteryController");
                 XposedHelpers.setAdditionalInstanceField(mBatteryController, "mBatteryIndicator", indicator);

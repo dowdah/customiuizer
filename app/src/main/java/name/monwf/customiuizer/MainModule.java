@@ -124,6 +124,7 @@ public class MainModule extends XposedModule {
             System.TempHideOverlayAppHook(lpparam);
         }
 
+        name.monwf.customiuizer.mods.GlobalWindowPlacement.install(lpparam);
         if (mPrefs.getBoolean("system_fw_forcein_actionsend") || mPrefs.getBoolean("system_cc_freeform_when_longclick")) {
             System.OpenAppInFreeFormHook(lpparam);
         }

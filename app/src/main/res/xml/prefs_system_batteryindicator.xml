@@ -34,6 +34,12 @@
 		android:defaultValue="false" />
 
 	<name.monwf.customiuizer.prefs.CheckBoxPreferenceEx
+		android:key="pref_key_system_batteryindicator_charging_animation"
+		android:title="@string/system_batteryindicator_charging_animation_title"
+		android:summary="@string/system_batteryindicator_charging_animation_summ"
+		android:defaultValue="false" />
+
+	<name.monwf.customiuizer.prefs.CheckBoxPreferenceEx
 		android:key="pref_key_system_batteryindicator_centered"
 		android:title="@string/system_batteryindicator_centered_title"
 		android:defaultValue="false" />
