@@ -2966,6 +2966,107 @@ public class SystemUI {
         });
     }
 
+    private static void logCard(String message) {
+        try {
+            android.util.Log.e("ButianCard", "ButianCard " + message);
+        } catch (Throwable ignored) {
+        }
+        try {
+            XposedHelpers.log("ButianCard " + message);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * QSCardItemView paints its enabled background either through MiBlur blend colors on the card
+     * view itself (default blur path, Background == null) or through enabledBg GradientDrawable.
+     * Recolor only enabled, non-restricted cards when card_enabled_color is explicitly on.
+     */
+    private static boolean applyEnabledCardColor(Object host, String path, int color,
+                                                  boolean blurPath, boolean logSkip) {
+        try {
+            Object state = ModuleHelper.getObjectFieldSilently(host, "state");
+            int stateValue = -1;
+            try {
+                stateValue = XposedHelpers.getIntField(state, "state");
+            } catch (Throwable ignored) {
+            }
+            boolean restricted = false;
+            try {
+                restricted = XposedHelpers.getBooleanField(state, "isRestricted");
+            } catch (Throwable ignored) {
+            }
+            if (!TileColor.colorEnabledCardBackground(true, stateValue, restricted)) {
+                if (logSkip) {
+                    logCard("skip path=" + path + " state=" + stateValue + " restricted=" + restricted
+                            + " view=" + host.getClass().getName());
+                }
+                return false;
+            }
+            if (blurPath) {
+                Class<?> compat = findClassIfExists("miui.systemui.util.MiBlurCompat",
+                        host.getClass().getClassLoader());
+                if (compat == null) throw new IllegalStateException("MiBlurCompat unavailable");
+                XposedHelpers.callStaticMethod(compat, "setMiBackgroundBlendColors", host,
+                        TileColor.solidBlendConfig(color));
+                logCard("applied path=" + path + " state=2 restricted=false blur=true view="
+                        + host.getClass().getName() + " color=" + TileColor.hex(color) + " blendMode="
+                        + TileColor.BLEND_SRC_OVER);
+                return true;
+            }
+            Object enabledBg = ModuleHelper.getObjectFieldSilently(host, "enabledBg");
+            if (!(enabledBg instanceof Drawable drawable)) {
+                logCard("error path=" + path + " enabledBg unavailable view=" + host.getClass().getName());
+                return false;
+            }
+            String observed;
+            if (drawable instanceof GradientDrawable gradient) {
+                gradient.setColor(color);
+                android.content.res.ColorStateList colors = gradient.getColor();
+                observed = colors == null ? "null" : TileColor.hex(colors.getDefaultColor());
+            } else {
+                drawable.setTint(color);
+                observed = "tinted";
+            }
+            logCard("applied path=" + path + " state=2 restricted=false blur=false view="
+                    + host.getClass().getName() + " drawable=" + drawable.getClass().getName()
+                    + " color=" + observed);
+            return true;
+        } catch (Throwable t) {
+            logCard("error path=" + path + " view=" + (host == null ? "null" : host.getClass().getName())
+                    + " exception=" + t.getClass().getName() + ":" + t.getMessage());
+            return false;
+        }
+    }
+
+    private static void applyEnabledCardText(Object host, int primaryColor, int secondaryColor) {
+        try {
+            Object state = ModuleHelper.getObjectFieldSilently(host, "state");
+            int stateValue = -1;
+            try {
+                stateValue = XposedHelpers.getIntField(state, "state");
+            } catch (Throwable ignored) {
+            }
+            boolean restricted = false;
+            try {
+                restricted = XposedHelpers.getBooleanField(state, "isRestricted");
+            } catch (Throwable ignored) {
+            }
+            if (!TileColor.colorEnabledCardBackground(true, stateValue, restricted)) return;
+            Object binding = ModuleHelper.callMethodSilently(host, "getBinding");
+            if (binding == null || binding == ModuleHelper.NOT_EXIST_SYMBOL) return;
+            Object title = ModuleHelper.getObjectFieldSilently(binding, "title");
+            Object status = ModuleHelper.getObjectFieldSilently(binding, "status");
+            if (title instanceof TextView titleView) titleView.setTextColor(primaryColor);
+            if (status instanceof TextView statusView) statusView.setTextColor(secondaryColor);
+            logCard("text applied state=2 primary=" + TileColor.hex(primaryColor)
+                    + " secondary=" + TileColor.hex(secondaryColor)
+                    + " titleSet=" + (title instanceof TextView) + " statusSet=" + (status instanceof TextView));
+        } catch (Throwable t) {
+            logCard("text error=" + t.getClass().getName() + ":" + t.getMessage());
+        }
+    }
+
     public static void CCCardColorHook(ClassLoader pluginLoader) {
         boolean cardColorEnabled = MainModule.mPrefs.getBoolean("system_cc_card_enabled_color");
         int customColor = TileColor.argb(MainModule.mPrefs.getInt("system_cc_card_enabled_color_custom", 0xff3482ff));
@@ -2974,23 +3075,27 @@ public class SystemUI {
                 && PrefLookup.containsKey(MainModule.mPrefs, "system_cc_card_enabled_iconcolor_custom");
         int iconColor = TileColor.iconColor(cardColor,
                 MainModule.mPrefs.getInt("system_cc_card_enabled_iconcolor_custom", 0xffffffff), explicitIcon);
+        logCard("init cardColorEnabled=" + cardColorEnabled + " customColor=" + TileColor.hex(customColor)
+                + " effectiveCardBg=" + TileColor.hex(cardColor) + " iconColor=" + TileColor.hex(iconColor)
+                + " iconExplicit=" + explicitIcon);
+
+        boolean explicitPrimary = PrefLookup.containsKey(MainModule.mPrefs, "system_cc_card_enabled_primary_textcolor");
+        final int primaryColor = explicitPrimary
+                ? TileColor.argb(MainModule.mPrefs.getInt("system_cc_card_enabled_primary_textcolor", 0xffffffff))
+                : TileColor.readableForeground(cardColor);
+        boolean explicitSecondary = PrefLookup.containsKey(MainModule.mPrefs, "system_cc_card_enabled_secondary_textcolor");
+        final int secondaryColor = explicitSecondary
+                ? TileColor.argb(MainModule.mPrefs.getInt("system_cc_card_enabled_secondary_textcolor", 0x80ffffff))
+                : TileColor.secondaryText(primaryColor);
 
         if (cardColorEnabled) {
             MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_card_enabled_color", customColor);
-            boolean explicitPrimary = PrefLookup.containsKey(MainModule.mPrefs, "system_cc_card_enabled_primary_textcolor");
-            int primaryColor = explicitPrimary
-                    ? TileColor.argb(MainModule.mPrefs.getInt("system_cc_card_enabled_primary_textcolor", 0xffffffff))
-                    : TileColor.readableForeground(cardColor);
-            boolean explicitSecondary = PrefLookup.containsKey(MainModule.mPrefs, "system_cc_card_enabled_secondary_textcolor");
-            int secondaryColor = explicitSecondary
-                    ? TileColor.argb(MainModule.mPrefs.getInt("system_cc_card_enabled_secondary_textcolor", 0x80ffffff))
-                    : TileColor.secondaryText(primaryColor);
             MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_card_primary_text_enabled_color", primaryColor);
             MainModule.resHooks.setThemeValueReplacement("miui.systemui.plugin", "color", "qs_card_secondary_text_enabled_color", secondaryColor);
         }
 
         installPanelFeature(pluginLoader, "cc-card-colors", () -> {
-            boolean hooked = ModuleHelper.findAndHookMethodSilently(
+            boolean iconHooked = ModuleHelper.findAndHookMethodSilently(
                     "miui.systemui.controlcenter.qs.tileview.QSCardItemIconView", pluginLoader,
                     "updateResources", new MethodHook() {
                         @Override
@@ -2999,17 +3104,62 @@ public class SystemUI {
                             XposedHelpers.setIntField(param.getThisObject(), "miuiCellularTileIconColor", iconColor);
                         }
                     });
-            if (!hooked) throw new IllegalStateException("QSCardItemIconView.updateResources unavailable");
+            logCard("hook QSCardItemIconView.updateResources=" + iconHooked);
+            if (!iconHooked) throw new IllegalStateException("QSCardItemIconView.updateResources unavailable");
             if (cardColorEnabled) {
+                boolean blurHooked = ModuleHelper.findAndHookMethodSilently(
+                        "miui.systemui.controlcenter.qs.tileview.QSCardItemView", pluginLoader,
+                        "updateBlurBlendBackground", boolean.class, new MethodHook() {
+                            @Override
+                            protected void after(MethodHookParam param) {
+                                Object host = param.getThisObject();
+                                applyEnabledCardColor(host, "updateBlurBlendBackground", customColor, true, false);
+                            }
+                        });
+                boolean blendAnimHooked = ModuleHelper.findAndHookMethodSilently(
+                        "miui.systemui.controlcenter.qs.tileview.QSCardItemView", pluginLoader,
+                        "updateBackgroundBlendModeAndColors", float.class, new MethodHook() {
+                            @Override
+                            protected void after(MethodHookParam param) {
+                                Object host = param.getThisObject();
+                                applyEnabledCardColor(host, "updateBackgroundBlendModeAndColors", customColor, true, false);
+                            }
+                        });
                 boolean bgHooked = ModuleHelper.findAndHookMethodSilently(
                         "miui.systemui.controlcenter.qs.tileview.QSCardItemView", pluginLoader,
                         "updateDrawableBackground", boolean.class, new MethodHook() {
                             @Override
-                            protected void after(MethodHookParam param) throws Throwable {
-                                tintTileBackground(XposedHelpers.getObjectField(param.getThisObject(), "enabledBg"), customColor);
+                            protected void after(MethodHookParam param) {
+                                Object host = param.getThisObject();
+                                applyEnabledCardColor(host, "updateDrawableBackground", customColor, false, true);
                             }
                         });
-                if (!bgHooked) throw new IllegalStateException("QSCardItemView.updateDrawableBackground unavailable");
+                boolean updateHooked = ModuleHelper.findAndHookMethodSilently(
+                        "miui.systemui.controlcenter.qs.tileview.QSCardItemView", pluginLoader,
+                        "updateBackground", boolean.class, new MethodHook() {
+                            @Override
+                            protected void after(MethodHookParam param) {
+                                Object host = param.getThisObject();
+                                boolean blurPath = host instanceof View view && view.getBackground() == null;
+                                applyEnabledCardColor(host, "updateBackground", customColor, blurPath, true);
+                            }
+                        });
+                boolean textHooked = ModuleHelper.findAndHookMethodSilently(
+                        "miui.systemui.controlcenter.qs.tileview.QSCardItemView", pluginLoader,
+                        "updateState", "com.android.systemui.plugins.qs.QSTile$State",
+                        boolean.class, boolean.class, new MethodHook() {
+                            @Override
+                            protected void after(MethodHookParam param) {
+                                applyEnabledCardText(param.getThisObject(), primaryColor, secondaryColor);
+                            }
+                        });
+                logCard("hooks QSCardItemView updateBlurBlendBackground=" + blurHooked
+                        + " updateBackgroundBlendModeAndColors=" + blendAnimHooked
+                        + " updateDrawableBackground=" + bgHooked + " updateBackground=" + updateHooked
+                        + " updateStateText=" + textHooked);
+                if (!blurHooked || !blendAnimHooked || !bgHooked || !updateHooked || !textHooked) {
+                    throw new IllegalStateException("QSCardItemView background hooks unavailable");
+                }
             }
         });
     }

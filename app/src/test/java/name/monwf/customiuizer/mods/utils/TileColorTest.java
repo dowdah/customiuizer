@@ -58,4 +58,13 @@ public class TileColorTest {
         assertFalse(TileColor.colorEnabledTileBackground(false, false, 2, true));
         assertArrayEquals(new int[] { 0xffd500ff, 3 }, TileColor.solidBlendConfig(0xffd500ff));
     }
+
+    @Test
+    public void cardTintRequiresExplicitEnableAndEnabledState() {
+        assertTrue(TileColor.colorEnabledCardBackground(true, 2, false));
+        assertFalse(TileColor.colorEnabledCardBackground(false, 2, false));
+        assertFalse(TileColor.colorEnabledCardBackground(true, 1, false));
+        assertFalse(TileColor.colorEnabledCardBackground(true, 0, false));
+        assertFalse(TileColor.colorEnabledCardBackground(true, 2, true));
+    }
 }

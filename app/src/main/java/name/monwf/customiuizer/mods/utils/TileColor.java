@@ -77,4 +77,9 @@ public final class TileColor {
     public static int[] solidBlendConfig(int color) {
         return new int[] { argb(color), BLEND_SRC_OVER };
     }
+
+    /** Card coloring requires an explicit card-color enable and an enabled non-restricted card. */
+    public static boolean colorEnabledCardBackground(boolean customEnabled, int state, boolean restricted) {
+        return customEnabled && state == 2 && !restricted;
+    }
 }
