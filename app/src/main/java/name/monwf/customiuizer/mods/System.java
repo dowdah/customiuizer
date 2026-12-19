@@ -4139,11 +4139,57 @@ public class System {
                 logFreeform("error stage=buildFreeformOptions reason=context_unavailable");
                 return null;
             }
+            Class<?> utilClass = findClass("android.util.MiuiMultiWindowUtils", loader);
+            String contextPkg = "";
+            try {
+                contextPkg = String.valueOf(context.getPackageName());
+            } catch (Throwable ignored) {
+            }
+            StringBuilder diag = new StringBuilder("diag stage=buildOptions contextClass=")
+                    .append(context.getClass().getName())
+                    .append(" contextPkgLen=").append(contextPkg.length())
+                    .append(" targetPkgLen=").append(packageName.length())
+                    .append(" targetPkgHash=").append(Integer.toHexString(packageName.hashCode()))
+                    .append(" flagsNoCheck=true ignoredFourthFlag=false");
+            String[] boolMethods = {"isUserAMonkey", "supportFreeform"};
+            for (String name : boolMethods) {
+                try {
+                    Object v = XposedHelpers.callStaticMethod(utilClass, name);
+                    diag.append(' ').append(name).append('=').append(v);
+                } catch (Throwable t) {
+                    diag.append(' ').append(name).append("=error:").append(t.getClass().getSimpleName());
+                }
+            }
+            try {
+                Object v = XposedHelpers.callStaticMethod(utilClass, "checkAuthority", context);
+                diag.append(" checkAuthority=").append(v);
+            } catch (Throwable t) {
+                diag.append(" checkAuthority=error:").append(t.getClass().getSimpleName());
+            }
+            try {
+                Object v = XposedHelpers.callStaticMethod(utilClass, "isDesktopMode", context);
+                diag.append(" desktopMode=").append(v);
+            } catch (Throwable t) {
+                diag.append(" desktopMode=error:").append(t.getClass().getSimpleName());
+            }
+            try {
+                Object v = XposedHelpers.callStaticMethod(utilClass, "packageSupportFreeform", context, packageName);
+                diag.append(" packageSupportFreeform=").append(v);
+            } catch (Throwable t) {
+                diag.append(" packageSupportFreeform=error:").append(t.getClass().getSimpleName());
+            }
+            logFreeform(diag.toString());
             ActivityOptions options = android.util.MiuiMultiWindowUtils.getActivityOptions(
                     context, packageName, true, false);
             if (options == null) {
-                logFreeform("error stage=buildFreeformOptions reason=options_null");
-                return null;
+                logFreeform("fallback stage=buildFreeformOptions reason=utility_options_null action=directActivityOptions");
+                options = buildDirectFreeformOptions(utilClass, context, packageName);
+                if (options == null) {
+                    logFreeform("error stage=buildFreeformOptions reason=direct_options_null");
+                    return null;
+                }
+            } else {
+                logFreeform("primary stage=buildFreeformOptions optionClass=" + options.getClass().getName());
             }
             try {
                 XposedHelpers.callMethod(options, "setFreeformAnimation", false);
@@ -4153,6 +4199,10 @@ public class System {
             try {
                 launchMode = XposedHelpers.getIntField(options, "mLaunchWindowingMode");
             } catch (Throwable ignored) {
+            }
+            if (launchMode != 5) {
+                logFreeform("error stage=buildFreeformOptions reason=windowMode_not_freeform mode=" + launchMode);
+                return null;
             }
             Bundle bundle = options.toBundle();
             long token = Binder.clearCallingIdentity();
@@ -4174,6 +4224,68 @@ public class System {
             return safeOptions;
         } catch (Throwable t) {
             logFreeform("error stage=buildFreeformOptions exception=" + t.getClass().getName() + ":" + t.getMessage());
+            return null;
+        }
+    }
+
+    private static ActivityOptions buildDirectFreeformOptions(Class<?> utilClass, Context context,
+                                                              String packageName) {
+        try {
+            ActivityOptions options = ActivityOptions.makeBasic();
+            XposedHelpers.callMethod(options, "setLaunchWindowingMode", 5);
+            boolean normal = false;
+            try {
+                Object v = XposedHelpers.callStaticMethod(utilClass, "isNormalFreeForm", context, packageName, null);
+                normal = Boolean.TRUE.equals(v);
+            } catch (Throwable t) {
+                logFreeform("warn stage=directFreeform isNormalFreeForm error=" + t.getClass().getSimpleName());
+            }
+            android.graphics.Rect bounds = null;
+            try {
+                Object v = XposedHelpers.callStaticMethod(utilClass, "getCustomFreeformRect",
+                        context, -1, -1, false, packageName, normal);
+                if (v instanceof android.graphics.Rect) bounds = (android.graphics.Rect) v;
+            } catch (Throwable t) {
+                logFreeform("warn stage=directFreeform getCustomFreeformRect error=" + t.getClass().getSimpleName());
+            }
+            String boundsSource = "miuiCustomRect";
+            if (bounds == null || bounds.width() <= 0 || bounds.height() <= 0) {
+                android.util.DisplayMetrics dm = context.getResources().getDisplayMetrics();
+                int width = Math.max(1, Math.round(Math.min(dm.widthPixels, dm.heightPixels) * 0.72f));
+                int height = Math.max(1, Math.round(Math.max(dm.widthPixels, dm.heightPixels) * 0.58f));
+                int left = Math.max(0, (dm.widthPixels - width) / 2);
+                int top = Math.max(0, (dm.heightPixels - height) / 3);
+                bounds = new android.graphics.Rect(left, top, left + width, top + height);
+                boundsSource = "computedCenteredRect";
+            }
+            XposedHelpers.callMethod(options, "setLaunchBounds", bounds);
+            try {
+                XposedHelpers.callMethod(options, "setMiuiConfigFlag", 2);
+            } catch (Throwable t) {
+                logFreeform("warn stage=directFreeform setMiuiConfigFlag error=" + t.getClass().getSimpleName());
+            }
+            float scale = 1.0f;
+            try {
+                Object v = XposedHelpers.callStaticMethod(utilClass, "getOriFreeformScale",
+                        context, false, normal, false, packageName);
+                if (v instanceof Float && ((Float) v) > 0f) scale = (Float) v;
+            } catch (Throwable t) {
+                logFreeform("warn stage=directFreeform getOriFreeformScale error=" + t.getClass().getSimpleName());
+            }
+            try {
+                Object injector = XposedHelpers.callMethod(options, "getActivityOptionsInjector");
+                XposedHelpers.callMethod(injector, "setFreeformScale", scale);
+                XposedHelpers.callMethod(injector, "setNormalFreeForm", normal);
+            } catch (Throwable t) {
+                logFreeform("warn stage=directFreeform injector error=" + t.getClass().getSimpleName());
+            }
+            int mode = XposedHelpers.getIntField(options, "mLaunchWindowingMode");
+            logFreeform("builtDirect stage=directFreeform mode=" + mode + " normalFreeform=" + normal
+                    + " boundsSource=" + boundsSource + " bounds=" + bounds.width() + "x" + bounds.height()
+                    + " scale=" + scale + " optionClass=" + options.getClass().getName());
+            return mode == 5 ? options : null;
+        } catch (Throwable t) {
+            logFreeform("error stage=directFreeform exception=" + t.getClass().getName() + ":" + t.getMessage());
             return null;
         }
     }
