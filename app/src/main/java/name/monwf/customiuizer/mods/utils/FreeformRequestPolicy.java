@@ -37,4 +37,9 @@ public final class FreeformRequestPolicy {
     public static long ttlFor(boolean hasComponent) {
         return hasComponent ? COMPONENT_TTL_MS : LEGACY_PACKAGE_TTL_MS;
     }
+
+    /** Caller identity must be shared by the framework and match the receiving system UID. */
+    public static boolean trustedSender(int sentFromUid, int receiverUid) {
+        return receiverUid >= 0 && sentFromUid == receiverUid;
+    }
 }

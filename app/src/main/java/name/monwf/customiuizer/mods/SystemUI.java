@@ -5290,9 +5290,12 @@ public class SystemUI {
                         return;
                     }
                     ForegroundInfo foregroundInfo = ProcessManager.getForegroundInfo();
-                    if (foregroundInfo != null && "com.miui.home".equals(foregroundInfo.mForegroundPackageName)) {
-                        logFreeform("skip stage=send reason=launcher_foreground");
-                        return;
+                    boolean launcherBehind = foregroundInfo != null
+                            && "com.miui.home".equals(foregroundInfo.mForegroundPackageName);
+                    // handleLongClick itself proves that a real Control Center tile is handling the
+                    // gesture; ProcessManager may still name the Launcher underneath the overlay.
+                    if (launcherBehind) {
+                        logFreeform("continue stage=send reason=launcherBehindExpandedCC launcherForeground=true");
                     }
                     int userId = android.os.Process.myUserHandle().hashCode();
                     long ttl = FreeformRequestPolicy.ttlFor(true);
@@ -5303,9 +5306,12 @@ public class SystemUI {
                     bIntent.putExtra("token", SystemClock.uptimeMillis());
                     bIntent.setPackage("android");
                     try {
-                        mContext.sendBroadcast(bIntent);
+                        android.app.BroadcastOptions options = android.app.BroadcastOptions.makeBasic();
+                        options.setShareIdentityEnabled(true);
+                        mContext.sendBroadcast(bIntent, null, options.toBundle());
                         logFreeform("send stage=request target=" + FreeformRequestPolicy.targetKind(pkgName)
-                                + " userId=" + userId + " ttlMs=" + ttl + " once=true senderAuth=sharedUid");
+                                + " userId=" + userId + " ttlMs=" + ttl + " once=true senderAuth=sharedUid"
+                                + " identityShared=true launcherBehind=" + launcherBehind);
                     } catch (Throwable t) {
                         logFreeform("error stage=send exception=" + t.getClass().getName() + ":" + t.getMessage());
                     }

@@ -4098,10 +4098,16 @@ public class System {
                             try {
                                 String action = intent == null ? null : intent.getAction();
                                 if (action == null || !action.equals(ACTION_PREFIX + "SetFreeFormPackage")) return;
-                                // Both injected endpoints run in the android shared UID on this ROM.
-                                // Reject third-party broadcasts even though the context receiver is exported.
-                                if (getSentFromUid() != android.os.Process.myUid()) {
-                                    logFreeform("skip stage=receive reason=untrusted_sender pendingRetained=false");
+                                // The producer opts into framework identity sharing. Unshared broadcasts
+                                // report -1, and shell/third-party apps report their own non-system UID.
+                                int senderUid = getSentFromUid();
+                                int expectedUid = android.os.Process.myUid();
+                                boolean trustedSender = FreeformRequestPolicy.trustedSender(senderUid, expectedUid);
+                                logFreeform("auth stage=receive senderUid=" + senderUid + " expectedUid="
+                                        + expectedUid + " trusted=" + trustedSender);
+                                if (!trustedSender) {
+                                    logFreeform("skip stage=receive reason=untrusted_sender senderUid=" + senderUid
+                                            + " expectedUid=" + expectedUid + " pendingRetained=false");
                                     return;
                                 }
                                 String pkgName = intent.getStringExtra("package");
@@ -4117,7 +4123,7 @@ public class System {
                                     // It is accepted only from the authenticated shared-UID producer above.
                                     ttl = FreeformRequestPolicy.ttlFor(false);
                                     logFreeform("queued stage=receive mode=legacyPackage ttlMs=" + ttl
-                                            + " senderAuth=sameUid once=true");
+                                            + " senderAuth=identitySharedUid senderUid=" + senderUid + " once=true");
                                 } else {
                                     if (!FreeformRequestPolicy.supportedTarget(pkgName, component)) {
                                         logFreeform("skip stage=receive reason=payload_not_allowlisted");
@@ -4130,7 +4136,8 @@ public class System {
                                     ttl = FreeformRequestPolicy.ttlFor(true);
                                     logFreeform("queued stage=receive mode=component target="
                                             + FreeformRequestPolicy.targetKind(pkgName) + " userId=" + userId
-                                            + " ttlMs=" + ttl + " senderAuth=sameUid once=true");
+                                            + " ttlMs=" + ttl + " senderAuth=identitySharedUid senderUid=" + senderUid
+                                            + " once=true");
                                 }
                                 FreeformRequest request = new FreeformRequest(pkgName, component, userId,
                                         android.os.SystemClock.uptimeMillis() + ttl);
@@ -4143,7 +4150,8 @@ public class System {
                         }
                     };
                     mContext.registerReceiver(mReceiver, intentFilter, Context.RECEIVER_EXPORTED);
-                    logFreeform("receiver stage=register ok=true action=SetFreeFormPackage senderUidCheck=true");
+                    logFreeform("receiver stage=register ok=true action=SetFreeFormPackage senderUidCheck=true"
+                            + " identitySharing=required");
                 } catch (Throwable t) {
                     logFreeform("error stage=register exception=" + t.getClass().getName() + ":" + t.getMessage());
                 }

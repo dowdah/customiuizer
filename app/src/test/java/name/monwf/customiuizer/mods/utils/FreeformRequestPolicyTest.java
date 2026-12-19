@@ -36,4 +36,13 @@ public class FreeformRequestPolicyTest {
         assertEquals("phone", FreeformRequestPolicy.targetKind("com.android.phone"));
         assertEquals("unsupported", FreeformRequestPolicy.targetKind("com.example.app"));
     }
+
+    @Test
+    public void senderMustBeSharedSystemIdentityNotShellOrHiddenIdentity() {
+        assertTrue(FreeformRequestPolicy.trustedSender(1000, 1000));
+        assertFalse(FreeformRequestPolicy.trustedSender(2000, 1000));
+        assertFalse(FreeformRequestPolicy.trustedSender(10123, 1000));
+        assertFalse(FreeformRequestPolicy.trustedSender(-1, 1000));
+        assertFalse(FreeformRequestPolicy.trustedSender(-1, -1));
+    }
 }
