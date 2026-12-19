@@ -654,49 +654,220 @@ public class SystemUI {
         return iconTextView;
     }
 
+    private static final Object butianCustomTileLock = new Object();
+
+    private static void logTiles(String message) {
+        try {
+            android.util.Log.e("ButianTiles", "ButianTiles " + message);
+        } catch (Throwable ignored) {
+        }
+        try {
+            XposedHelpers.log("ButianTiles " + message);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * Active Control Center consumes MiuiQSHost.getTiles() (MiuiQSHostAdapter -> CurrentTilesInteractor).
+     * The stock resource is only the catalog for the editor and may already be cached/persisted elsewhere,
+     * so append enabled custom QSTiles to the returned live collection instead of rewriting user settings.
+     * The MiuiQSFactory nfc-provider hook below is the single real QSTile construction path used here.
+     */
+    private static Object butianCustomTile(Object adapter, String key, boolean enable5G,
+                                           boolean enableFloatingTime) {
+        synchronized (butianCustomTileLock) {
+            try {
+                Map<String, Object> cache = null;
+                try {
+                    Object existingCache = XposedHelpers.getAdditionalInstanceField(adapter, "butianCustomTilesCache");
+                    if (existingCache instanceof Map) cache = (Map<String, Object>) existingCache;
+                } catch (Throwable ignored) {
+                }
+                if (cache == null) {
+                    cache = new HashMap<>();
+                    XposedHelpers.setAdditionalInstanceField(adapter, "butianCustomTilesCache", cache);
+                }
+                Object cached = cache.get(key);
+                if (cached != null) return cached;
+                Object factory = ModuleHelper.getObjectFieldSilently(adapter, "tileFactory");
+                if (factory == null || factory == ModuleHelper.NOT_EXIST_SYMBOL) {
+                    logTiles("skip key=" + key + " reason=adapter_tileFactory_unavailable");
+                    return null;
+                }
+                Object tile = null;
+                try {
+                    tile = XposedHelpers.callMethod(factory, "createTile", key);
+                } catch (Throwable t) {
+                    logTiles("skip key=" + key + " reason=createTile_throw exception="
+                            + t.getClass().getName() + ":" + t.getMessage());
+                    return null;
+                }
+                if (tile == null) {
+                    logTiles("skip key=" + key + " reason=factory_returned_null factory=" + factory.getClass().getName());
+                    return null;
+                }
+                cache.put(key, tile);
+                logTiles("created key=" + key + " tile=" + tile.getClass().getName()
+                        + " factory=" + factory.getClass().getName());
+                return tile;
+            } catch (Throwable t) {
+                logTiles("skip key=" + key + " reason=cache_error exception="
+                        + t.getClass().getName() + ":" + t.getMessage());
+                return null;
+            }
+        }
+    }
+
     public static void AddCustomTileHook(PackageReadyParam lpparam) {
         final boolean enable5G = MainModule.mPrefs.getBoolean("system_fivegtile");
         // The legacy SurfaceFlinger transaction is not verified on Android 16; keep this tile unavailable.
         final boolean enableFps = false;
         final boolean enableFloatingTime = MainModule.mPrefs.getBoolean("system_cc_floatingtimetile");
+        final List<String> enabledKeys = CustomTiles.enabledKeys(enable5G, enableFps, enableFloatingTime);
+        logTiles("init fiveG=" + enable5G + " floatingTime=" + enableFloatingTime
+                + " fpsRequested=" + MainModule.mPrefs.getBoolean("system_cc_fpstile")
+                + " fpsEnabled=false keys=" + enabledKeys);
         if (MainModule.mPrefs.getBoolean("system_cc_fpstile")) {
+            logTiles("skip key=custom_FPS reason=unavailable_A16_display_service_control");
             XposedHelpers.log("Custom FPS tile unavailable: no verified Android 16 display-service control");
         }
-        ModuleHelper.findAndHookMethod("com.android.systemui.SystemUIApplication", lpparam.getClassLoader(), "onCreate", new MethodHook() {
-            private boolean isListened = false;
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                if (!isListened) {
-                    isListened = true;
-                    Context mContext = (Context) XposedHelpers.callMethod(param.getThisObject(), "getApplicationContext");
-                    int stockTilesResId = mContext.getResources().getIdentifier("miui_quick_settings_tiles_stock", "string", lpparam.getPackageName());
-                    String stockTiles = mContext.getString(stockTilesResId);
-                    List<String> stock = new ArrayList<>();
-                    for (String spec : stockTiles.split(",")) {
-                        if (!spec.trim().isEmpty()) stock.add(spec.trim());
+        ClassLoader loader = lpparam.getClassLoader();
+
+        // Real Android 16 active list: plugin QSListController.distributeTiles() asks host.getTiles().
+        boolean getTilesHooked = ModuleHelper.findAndHookMethodSilently(
+                "com.android.systemui.qs.pipeline.domain.adapter.MiuiQSHostAdapter", loader,
+                "getTiles", new MethodHook() {
+                    @Override
+                    protected void after(MethodHookParam param) {
+                        try {
+                            Object raw = param.getResult();
+                            if (!(raw instanceof Collection<?> original)) {
+                                logTiles("skip stage=getTiles reason=result_not_collection result="
+                                        + (raw == null ? "null" : raw.getClass().getName()));
+                                return;
+                            }
+                            if (enabledKeys.isEmpty()) return;
+                            ArrayList<Object> merged = new ArrayList<>(original);
+                            int added = 0;
+                            int already = 0;
+                            for (String key : enabledKeys) {
+                                boolean present = false;
+                                for (Object current : merged) {
+                                    Object spec = ModuleHelper.callMethodSilently(current, "getTileSpec");
+                                    if (key.equals(spec)) {
+                                        present = true;
+                                        break;
+                                    }
+                                }
+                                if (present) {
+                                    already++;
+                                    logTiles("skip stage=getTiles key=" + key + " reason=alreadyPresent");
+                                    continue;
+                                }
+                                Object tile = butianCustomTile(param.getThisObject(), key, enable5G, enableFloatingTime);
+                                if (tile == null) {
+                                    logTiles("skip stage=getTiles key=" + key + " reason=tile_not_created");
+                                    continue;
+                                }
+                                merged.add(tile);
+                                added++;
+                                logTiles("added stage=getTiles key=" + key + " tile=" + tile.getClass().getName()
+                                        + " original=" + original.size() + " final=" + merged.size());
+                            }
+                            if (added > 0) param.setResult(merged);
+                            logTiles("query stage=getTiles enabled=" + enabledKeys + " original=" + original.size()
+                                    + " added=" + added + " already=" + already + " final="
+                                    + (added > 0 ? merged.size() : original.size()));
+                        } catch (Throwable t) {
+                            logTiles("error stage=getTiles exception=" + t.getClass().getName() + ":" + t.getMessage());
+                        }
                     }
-                    List<String> merged = CustomTiles.merge(stock, enable5G, enableFps, enableFloatingTime);
-                    MainModule.resHooks.setObjectReplacement("com.android.systemui", "string",
-                            "miui_quick_settings_tiles_stock", String.join(",", merged));
-                }
-            }
-        });
+                });
+        boolean stockHooked = ModuleHelper.findAndHookMethodSilently(
+                "com.android.systemui.qs.pipeline.domain.adapter.MiuiQSHostAdapter", loader,
+                "getStockTiles", new MethodHook() {
+                    @Override
+                    protected void after(MethodHookParam param) {
+                        if (enabledKeys.isEmpty()) return;
+                        try {
+                            Object raw = param.getResult();
+                            if (!(raw instanceof String stock)) {
+                                logTiles("skip stage=getStockTiles reason=result_not_string result="
+                                        + (raw == null ? "null" : raw.getClass().getName()));
+                                return;
+                            }
+                            List<String> original = CustomTiles.split(stock);
+                            List<String> merged = CustomTiles.merge(original, true, false, enableFloatingTime);
+                            int added = merged.size() - original.size();
+                            if (added > 0) {
+                                param.setResult(String.join(",", merged));
+                                logTiles("added stage=getStockTiles keys=" + enabledKeys + " count=" + added);
+                            }
+                            logTiles("query stage=getStockTiles enabled=" + enabledKeys + " original=" + original.size()
+                                    + " added=" + Math.max(0, added) + " final=" + merged.size());
+                        } catch (Throwable t) {
+                            logTiles("error stage=getStockTiles exception=" + t.getClass().getName() + ":" + t.getMessage());
+                        }
+                    }
+                });
+        boolean specsHooked = ModuleHelper.findAndHookMethodSilently(
+                "com.android.systemui.qs.pipeline.domain.adapter.MiuiQSHostAdapter", loader,
+                "getSpecs", new MethodHook() {
+                    @Override
+                    protected void after(MethodHookParam param) {
+                        if (enabledKeys.isEmpty()) return;
+                        try {
+                            Object raw = param.getResult();
+                            if (!(raw instanceof List<?> original)) return;
+                            ArrayList<Object> merged = new ArrayList<>(original);
+                            int added = 0;
+                            for (String key : enabledKeys) {
+                                if (!merged.contains(key)) {
+                                    merged.add(key);
+                                    added++;
+                                }
+                            }
+                            if (added > 0) {
+                                param.setResult(merged);
+                                logTiles("added stage=getSpecs keys=" + enabledKeys + " count=" + added
+                                        + " original=" + original.size() + " final=" + merged.size());
+                            }
+                        } catch (Throwable t) {
+                            logTiles("error stage=getSpecs exception=" + t.getClass().getName() + ":" + t.getMessage());
+                        }
+                    }
+                });
+        logTiles("hook MiuiQSHostAdapter.getTiles=" + getTilesHooked + " getStockTiles=" + stockHooked
+                + " getSpecs=" + specsHooked);
         Class<?> ResourceIconClass = findClass("com.android.systemui.qs.tileimpl.QSTileImpl$ResourceIcon", lpparam.getClassLoader());
-        ModuleHelper.findAndHookMethod("com.android.systemui.qs.tileimpl.MiuiQSFactory", lpparam.getClassLoader(), "createTile", String.class, new MethodHook() {
+        boolean factoryHooked = ModuleHelper.findAndHookMethodSilently("com.android.systemui.qs.tileimpl.MiuiQSFactory", loader, "createTile", String.class, new MethodHook() {
             @Override
             protected void before(final MethodHookParam param) throws Throwable {
                 String tileName = (String) param.getArgs()[0];
-                if (tileName.startsWith("custom_")) {
-                    Object provider = XposedHelpers.getObjectField(param.getThisObject(), "nfcTileProvider");
-                    Object tile = XposedHelpers.callMethod(provider, "get");
-                    XposedHelpers.setAdditionalInstanceField(tile, "customName", tileName);
-                    XposedHelpers.callMethod(tile, "handleInitialize");
-                    XposedHelpers.callMethod(tile, "handleStale");
-                    XposedHelpers.callMethod(tile, "setTileSpec", tileName);
-                    param.returnAndSkip(tile);
+                if (tileName != null && tileName.startsWith("custom_")) {
+                    try {
+                        Object provider = XposedHelpers.getObjectField(param.getThisObject(), "nfcTileProvider");
+                        Object tile = XposedHelpers.callMethod(provider, "get");
+                        if (tile == null) {
+                            logTiles("skip stage=factory key=" + tileName + " reason=provider_returned_null");
+                            return;
+                        }
+                        XposedHelpers.setAdditionalInstanceField(tile, "customName", tileName);
+                        XposedHelpers.callMethod(tile, "handleInitialize");
+                        XposedHelpers.callMethod(tile, "handleStale");
+                        XposedHelpers.callMethod(tile, "setTileSpec", tileName);
+                        param.returnAndSkip(tile);
+                        logTiles("factory created key=" + tileName + " tile=" + tile.getClass().getName()
+                                + " factory=" + param.getThisObject().getClass().getName());
+                    } catch (Throwable t) {
+                        logTiles("skip stage=factory key=" + tileName + " reason=create_throw exception="
+                                + t.getClass().getName() + ":" + t.getMessage());
+                    }
                 }
             }
         });
+        logTiles("hook MiuiQSFactory.createTile=" + factoryHooked + " resourceOverride=false activeAt="
+                + "MiuiQSHostAdapter.getTiles");
         String NfcTileCls = "com.android.systemui.qs.tiles.MiuiNfcTile";
         ModuleHelper.findAndHookMethod(NfcTileCls, lpparam.getClassLoader(), "isAvailable", new MethodHook() {
             @Override

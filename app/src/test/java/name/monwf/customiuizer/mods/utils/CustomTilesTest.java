@@ -19,4 +19,16 @@ public class CustomTilesTest {
         assertEquals(List.of("wifi", "custom_floatingtime"), CustomTiles.merge(List.of("wifi", "wifi"), false, false, true));
         assertEquals(List.of(), CustomTiles.merge(null, false, false, false));
     }
+
+    @Test
+    public void splitAndEnabledKeysKeepDefaultsEmptyAndOrder() {
+        assertEquals(List.of("wifi", "cell", "custom_5G"),
+                CustomTiles.split(" wifi, ,cell,custom_5G "));
+        assertEquals(List.of(), CustomTiles.split(null));
+        assertEquals(List.of(), CustomTiles.enabledKeys(false, false, false));
+        assertEquals(List.of("custom_5G", "custom_floatingtime"),
+                CustomTiles.enabledKeys(true, false, true));
+        assertEquals(List.of("wifi", "custom_5G", "custom_floatingtime"),
+                CustomTiles.merge(CustomTiles.split("wifi"), true, false, true));
+    }
 }

@@ -1124,11 +1124,169 @@ public class Launcher {
         }
     }
 
+    private static void logIcon(String message) {
+        try {
+            android.util.Log.e("ButianIcon", "ButianIcon " + message);
+        } catch (Throwable ignored) {
+        }
+        try {
+            XposedHelpers.log("ButianIcon " + message);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static float requestedIconScale() {
+        return ShortcutStyle.scale(MainModule.mPrefs.getInt("launcher_iconscale", 45));
+    }
+
+    private static boolean wasLogged(Object target, String field) {
+        try {
+            return Boolean.TRUE.equals(XposedHelpers.getAdditionalInstanceField(target, field));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static void markLogged(Object target, String field) {
+        try {
+            XposedHelpers.setAdditionalInstanceField(target, field, Boolean.TRUE);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String shortcutIconDrawableBounds(Object target) {
+        Object raw = ModuleHelper.getObjectFieldSilently(target, "mIconDrawable");
+        if (raw instanceof android.graphics.drawable.Drawable drawable) {
+            Rect bounds = drawable.getBounds();
+            return "[" + bounds.left + "," + bounds.top + "," + bounds.right + "," + bounds.bottom + "]";
+        }
+        return "unavailable";
+    }
+
+    /**
+     * Real com.miui.home.ItemIcon subclasses (folder/progress icons) own a FrameLayout
+     * mIconContainer. Scale only its inner icon layer around its center; the title has
+     * a separate view and the root hit rect/layout size stays native.
+     */
+    private static boolean applyRequestedItemIconScale(Object target, String path) {
+        float baseScale = requestedIconScale();
+        if (baseScale == 1f || !(target instanceof ViewGroup item)) return false;
+        try {
+            Object rawContainer = ModuleHelper.getObjectFieldSilently(target, "mIconContainer");
+            if (!(rawContainer instanceof ViewGroup container) || container.getChildCount() == 0) {
+                if (!wasLogged(target, "butianIconScaleSkipLogged")) {
+                    markLogged(target, "butianIconScaleSkipLogged");
+                    logIcon("iconScale skipped path=" + path + " class=" + target.getClass().getName()
+                            + " reason=mIconContainerUnavailable layoutUntouched=true");
+                }
+                return false;
+            }
+            View iconLayer = container.getChildAt(0);
+            if (iconLayer == null) return false;
+            container.setClipChildren(false);
+            container.setClipToPadding(false);
+            item.setClipChildren(false);
+            item.setClipToPadding(false);
+            float before = iconLayer.getScaleX();
+            if (Math.abs(before - baseScale) > 0.0001f || Math.abs(iconLayer.getScaleY() - baseScale) > 0.0001f) {
+                iconLayer.setScaleX(baseScale);
+                iconLayer.setScaleY(baseScale);
+            }
+            if (!wasLogged(target, "butianIconScaleAppliedLogged")) {
+                markLogged(target, "butianIconScaleAppliedLogged");
+                logIcon("iconScale applied path=" + path + " class=" + target.getClass().getName()
+                        + " layer=" + iconLayer.getClass().getSimpleName()
+                        + " requestedRaw=" + MainModule.mPrefs.getInt("launcher_iconscale", 45)
+                        + " baseScale=" + baseScale + " beforeScale=" + before
+                        + " afterScale=" + iconLayer.getScaleX()
+                        + " titleSeparate=true layoutUntouched=true");
+            }
+            return true;
+        } catch (Throwable t) {
+            logIcon("iconScale ItemIcon error path=" + path + " exception=" + t.getClass().getName() + ":" + t.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Real com.miui.home.launcher.ShortcutIcon extends TextView and draws its icon as
+     * the top compound drawable. Use its own public setIconDrawableScale(intrinsic
+     * mLauncherIconWidth/Height, not the view's layout bounds) to resize only the painted
+     * icon. mRatio=0.5 centers the scaled bounds. Skip while a native folder transition
+     * is animating intermediate values; once it returns to 1.0, reapply our idle scale.
+     */
+    private static boolean applyRequestedShortcutIconScale(Object target, String path) {
+        float baseScale = requestedIconScale();
+        if (baseScale == 1f || target == null) return false;
+        try {
+            Object rawScale = ModuleHelper.getObjectFieldSilently(target, "mIconDrawableScale");
+            if (!(rawScale instanceof Float)) return false;
+            float current = (Float) rawScale;
+            boolean idleNative = Math.abs(current - 1f) <= 0.0001f;
+            boolean idleRequested = Math.abs(current - baseScale) <= 0.0001f;
+            if (!idleNative && !idleRequested) return false;
+            float before = current;
+            String beforeBounds = shortcutIconDrawableBounds(target);
+            XposedHelpers.setFloatField(target, "mRatio", 0.5f);
+            XposedHelpers.callMethod(target, "setIconDrawableScale", baseScale);
+            Object afterRaw = ModuleHelper.getObjectFieldSilently(target, "mIconDrawableScale");
+            float after = afterRaw instanceof Float ? (Float) afterRaw : -1f;
+            if (!wasLogged(target, "butianIconScaleAppliedLogged")) {
+                markLogged(target, "butianIconScaleAppliedLogged");
+                logIcon("iconScale applied path=" + path + " class=" + target.getClass().getName()
+                        + " requestedRaw=" + MainModule.mPrefs.getInt("launcher_iconscale", 45)
+                        + " baseScale=" + baseScale + " drawableScaleBefore=" + before
+                        + " drawableScaleAfter=" + after + " boundsBefore=" + beforeBounds
+                        + " boundsAfter=" + shortcutIconDrawableBounds(target)
+                        + " nativeDrawableApi=setIconDrawableScale intrinsicLayoutUntouched=true");
+            }
+            return true;
+        } catch (Throwable t) {
+            logIcon("iconScale ShortcutIcon error path=" + path + " exception=" + t.getClass().getName() + ":" + t.getMessage());
+            return false;
+        }
+    }
+
     public static void IconScaleHook(PackageReadyParam lpparam) {
-        // ShortcutIcon is a compound TextView with no mIconContainer; ItemIcon is com.miui.home.ItemIcon.
-        // Legacy hooks target absent fields/classes. Do not install them or distort native icon layout.
-        logTitle("iconScale unsupported=true oldHooksInstalled=false reason=ShortcutIconCompositeTextViewNoIconContainer"
-                + " nativeLayoutUntouched=true");
+        final int requestedRaw = MainModule.mPrefs.getInt("launcher_iconscale", 45);
+        final float baseScale = ShortcutStyle.scale(requestedRaw);
+        if (baseScale == 1f) {
+            logIcon("iconScale inactive requestedRaw=" + requestedRaw + " baseScale=1 native=true");
+            return;
+        }
+        logIcon("iconScale active requestedRaw=" + requestedRaw + " baseScale=" + baseScale);
+        ClassLoader loader = lpparam.getClassLoader();
+        boolean itemFinish = ModuleHelper.findAndHookMethodSilently("com.miui.home.ItemIcon", loader,
+                "onFinishInflate", new MethodHook() {
+                    @Override
+                    protected void after(MethodHookParam param) {
+                        applyRequestedItemIconScale(param.getThisObject(), "ItemIcon.onFinishInflate");
+                    }
+                });
+        boolean shortcutDrawables = ModuleHelper.findAndHookMethodSilently(
+                "com.miui.home.launcher.ShortcutIcon", loader, "applyCompoundDrawables",
+                android.graphics.drawable.Drawable.class, new MethodHook() {
+                    @Override
+                    protected void after(MethodHookParam param) {
+                        applyRequestedShortcutIconScale(param.getThisObject(), "ShortcutIcon.applyCompoundDrawables");
+                    }
+                });
+        boolean shortcutDraw = ModuleHelper.findAndHookMethodSilently(
+                "com.miui.home.launcher.ShortcutIcon", loader, "onDraw", android.graphics.Canvas.class,
+                new MethodHook() {
+                    @Override
+                    protected void before(MethodHookParam param) {
+                        applyRequestedShortcutIconScale(param.getThisObject(), "ShortcutIcon.onDraw");
+                    }
+                });
+        logIcon("iconScale hooks ItemIcon.onFinishInflate=" + itemFinish
+                + " ShortcutIcon.applyCompoundDrawables=" + shortcutDrawables
+                + " ShortcutIcon.onDraw=" + shortcutDraw
+                + " oldHooksInstalled=false");
+        if (!itemFinish || !shortcutDrawables || !shortcutDraw) {
+            logIcon("iconScale requiredHookIncomplete=true itemFinish=" + itemFinish
+                    + " shortcutDrawables=" + shortcutDrawables + " shortcutDraw=" + shortcutDraw);
+        }
     }
 
     public static void TitleFontSizeHook(PackageReadyParam lpparam) {
@@ -1236,11 +1394,159 @@ public class Launcher {
         }
     }
 
+    private static int requestedTitleTopMarginPx(android.content.Context context) {
+        if (context == null) return 0;
+        int raw = MainModule.mPrefs.getInt("launcher_titletopmargin", 0);
+        return ShortcutStyle.titleTopMarginPx(raw, context.getResources().getDisplayMetrics().density);
+    }
+
+    /**
+     * Actual ItemIcon titles are com.miui.home.icon.TitleTextView. Native onMeasure
+     * resets the child's topMargin to DeviceConfigs.getTitleMarginTop() on every pass,
+     * so apply the user's signed delta after that reset. Mutating the existing margin
+     * params inside the measure pass lets the parent's subsequent layout consume it;
+     * no new view/container or touch-area change is introduced.
+     */
+    private static boolean applyRequestedItemTitleTopMargin(Object target, String path) {
+        if (!(target instanceof View title)) return false;
+        int deltaPx = requestedTitleTopMarginPx(title.getContext());
+        if (deltaPx == 0) return false;
+        try {
+            ViewGroup.LayoutParams rawParams = title.getLayoutParams();
+            if (!(rawParams instanceof ViewGroup.MarginLayoutParams margins)) {
+                if (!wasLogged(target, "butianTitleMarginSkipLogged")) {
+                    markLogged(target, "butianTitleMarginSkipLogged");
+                    logTitle("titleTopMargin skipped path=" + path + " target=" + target.getClass().getName()
+                            + " reason=notMarginLayoutParams");
+                }
+                return false;
+            }
+            int nativeMarginPx = margins.topMargin;
+            int targetMarginPx = nativeMarginPx + deltaPx;
+            if (margins.topMargin != targetMarginPx) margins.topMargin = targetMarginPx;
+            if (!wasLogged(target, "butianTitleMarginAppliedLogged")) {
+                markLogged(target, "butianTitleMarginAppliedLogged");
+                logTitle("titleTopMargin applied path=" + path + " target=" + target.getClass().getName()
+                        + " requestedRaw=" + MainModule.mPrefs.getInt("launcher_titletopmargin", 0)
+                        + " nativeTopMarginPx=" + nativeMarginPx + " deltaPx=" + deltaPx
+                        + " appliedTopMarginPx=" + margins.topMargin + " titleOnly=true");
+            }
+            return true;
+        } catch (Throwable t) {
+            logTitle("titleTopMargin TitleTextView error path=" + path + " exception=" + t.getClass().getName() + ":" + t.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * ShortcutIcon draws icon+title itself. Its compound drawable padding is exactly
+     * the gap under the icon, so add the signed delta there without touching view bounds.
+     * The native centered top padding shifts by -delta/2 as a side effect; the paired
+     * getTopPadding hook adds +delta/2 back, keeping the icon baseline fixed and moving
+     * only the title. Both hooks are activated atomically after registration succeeds.
+     */
+    private static boolean applyRequestedShortcutTitleGap(Object target, String path) {
+        if (!(target instanceof TextView text)) return false;
+        int deltaPx = requestedTitleTopMarginPx(text.getContext());
+        if (deltaPx == 0) return false;
+        try {
+            Object stored = null;
+            try {
+                stored = XposedHelpers.getAdditionalInstanceField(target, "butianNativeTitleGapPx");
+            } catch (Throwable ignored) {
+            }
+            int nativeGapPx;
+            if (stored instanceof Integer) {
+                nativeGapPx = (Integer) stored;
+            } else {
+                // Before our first adjustment this is the gap set by ShortcutIcon's ctor
+                // from DeviceConfigs.getTitleMarginTop() (3dp normally, 2dp for 2-line operators).
+                nativeGapPx = text.getCompoundDrawablePadding();
+                XposedHelpers.setAdditionalInstanceField(target, "butianNativeTitleGapPx", nativeGapPx);
+            }
+            int targetGapPx = ShortcutStyle.compoundTitleGapPx(nativeGapPx, deltaPx);
+            if (text.getCompoundDrawablePadding() != targetGapPx) {
+                text.setCompoundDrawablePadding(targetGapPx);
+            }
+            if (!wasLogged(target, "butianTitleMarginGapLogged")) {
+                markLogged(target, "butianTitleMarginGapLogged");
+                logTitle("titleTopMargin applied path=" + path + " target=" + target.getClass().getName()
+                        + " requestedRaw=" + MainModule.mPrefs.getInt("launcher_titletopmargin", 0)
+                        + " nativeGapPx=" + nativeGapPx + " deltaPx=" + deltaPx
+                        + " appliedGapPx=" + text.getCompoundDrawablePadding()
+                        + " nativeIconBoundsApi=true viewBoundsUntouched=true");
+            }
+            return true;
+        } catch (Throwable t) {
+            logTitle("titleTopMargin ShortcutIcon gap error path=" + path + " exception=" + t.getClass().getName() + ":" + t.getMessage());
+            return false;
+        }
+    }
+
+    private static void compensateShortcutTitleTopPadding(Object target, MethodHookParam param) {
+        if (!(param.getArgs()[1] instanceof Boolean hidden) || hidden) return;
+        if (!(target instanceof View view) || !(param.getResult() instanceof Integer centeredTopPx)) return;
+        int deltaPx = requestedTitleTopMarginPx(view.getContext());
+        if (deltaPx == 0) return;
+        int compensatedPx = ShortcutStyle.titleOnlyTopPaddingPx(centeredTopPx, deltaPx);
+        param.setResult(compensatedPx);
+        if (!wasLogged(target, "butianTitleMarginPaddingLogged")) {
+            markLogged(target, "butianTitleMarginPaddingLogged");
+            logTitle("titleTopMargin padding path=ShortcutIcon.getTopPadding target=" + target.getClass().getName()
+                    + " requestedRaw=" + MainModule.mPrefs.getInt("launcher_titletopmargin", 0)
+                    + " centeredTopBeforeCompensationPx=" + centeredTopPx
+                    + " deltaPx=" + deltaPx + " compensatedTopPaddingPx=" + compensatedPx
+                    + " iconBaselinePreserved=true");
+        }
+    }
+
     public static void TitleTopMarginHook(PackageReadyParam lpparam) {
-        // ItemIcon titles are measured by TitleTextView.onMeasure (native topMargin); ShortcutIcon owns
-        // its compound title in one TextView. Do not inject layout assumptions without device verification.
-        logTitle("titleTopMargin unsupported=true oldHooksInstalled=false"
-                + " reason=TitleTextViewManagedMarginAndShortcutIconCompoundTitle nativeLayoutUntouched=true");
+        final int requestedRaw = MainModule.mPrefs.getInt("launcher_titletopmargin", 0);
+        final int deltaDp = ShortcutStyle.titleTopMarginDp(requestedRaw);
+        if (requestedRaw <= 0 || deltaDp == 0) {
+            logTitle("titleTopMargin inactive requestedRaw=" + requestedRaw + " deltaDp=" + deltaDp + " native=true");
+            return;
+        }
+        logTitle("titleTopMargin active requestedRaw=" + requestedRaw + " deltaDp=" + deltaDp);
+        ClassLoader loader = lpparam.getClassLoader();
+        boolean titleMeasure = ModuleHelper.findAndHookMethodSilently("com.miui.home.icon.TitleTextView", loader,
+                "onMeasure", int.class, int.class, new MethodHook() {
+                    @Override
+                    protected void after(MethodHookParam param) {
+                        // Runs after native reset of topMargin to DeviceConfigs.getTitleMarginTop().
+                        applyRequestedItemTitleTopMargin(param.getThisObject(), "TitleTextView.onMeasure");
+                    }
+                });
+        final boolean[] shortcutMarginActive = {false};
+        boolean topPadding = ModuleHelper.findAndHookMethodSilently("com.miui.home.launcher.ShortcutIcon", loader,
+                "getTopPadding", int.class, boolean.class, new MethodHook() {
+                    @Override
+                    protected void after(MethodHookParam param) {
+                        if (!shortcutMarginActive[0]) return;
+                        compensateShortcutTitleTopPadding(param.getThisObject(), param);
+                    }
+                });
+        boolean shortcutMeasure = false;
+        if (topPadding) {
+            shortcutMeasure = ModuleHelper.findAndHookMethodSilently("com.miui.home.launcher.ShortcutIcon", loader,
+                    "onMeasure", int.class, int.class, new MethodHook() {
+                        @Override
+                        protected void before(MethodHookParam param) {
+                            // Must precede native getTopPadding(), which reads the adjusted gap.
+                            applyRequestedShortcutTitleGap(param.getThisObject(), "ShortcutIcon.onMeasure");
+                        }
+                    });
+        }
+        shortcutMarginActive[0] = topPadding && shortcutMeasure;
+        logTitle("titleTopMargin hooks active requestedRaw=" + requestedRaw + " deltaDp=" + deltaDp
+                + " TitleTextView.onMeasure=" + titleMeasure
+                + " ShortcutIcon.getTopPadding=" + topPadding
+                + " ShortcutIcon.onMeasure=" + shortcutMeasure
+                + " shortcutAtomic=" + shortcutMarginActive[0] + " oldHooksInstalled=false");
+        if (!titleMeasure || !shortcutMarginActive[0]) {
+            logTitle("titleTopMargin requiredHookIncomplete=true titleMeasure=" + titleMeasure
+                    + " shortcutTopPadding=" + topPadding + " shortcutMeasure=" + shortcutMeasure);
+        }
     }
 
     private static void IconScaleLegacyDisabled(PackageReadyParam lpparam) {

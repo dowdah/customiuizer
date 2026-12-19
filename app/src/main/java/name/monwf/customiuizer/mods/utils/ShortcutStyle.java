@@ -14,6 +14,36 @@ public final class ShortcutStyle {
         return stored > 5 ? stored : 0;
     }
 
+    /**
+     * Additional title top margin in dp. The seekbar stores 0 for off/default and
+     * 1..21 as signed offsets from the native value (11 = no offset).
+     */
+    public static int titleTopMarginDp(int storedRaw) {
+        if (storedRaw <= 0) return 0;
+        return storedRaw - 11;
+    }
+
+    public static int titleTopMarginPx(int storedRaw, float density) {
+        return Math.round(titleTopMarginDp(storedRaw) * density);
+    }
+
+    /**
+     * ShortcutIcon is one compound TextView: grow/shrink only the gap between its
+     * icon drawable and title without changing the view's slot or touch bounds.
+     */
+    public static int compoundTitleGapPx(int nativeGapPx, int deltaPx) {
+        return nativeGapPx + deltaPx;
+    }
+
+    /**
+     * The gap change makes native centering move the icon by -delta/2. Compensate
+     * the top padding by +delta/2 so the icon baseline stays put and only the title
+     * moves by the requested delta.
+     */
+    public static int titleOnlyTopPaddingPx(int nativeCenteredTopPx, int deltaPx) {
+        return Math.round(nativeCenteredTopPx + deltaPx / 2f);
+    }
+
     public static String key(String pkg, String activity, int userHash) {
         return "launcher_renameapps_list:" + pkg + "|" + activity + "|" + userHash;
     }

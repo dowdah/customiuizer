@@ -12,6 +12,24 @@ public final class CustomTiles {
 
     private CustomTiles() {}
 
+    public static List<String> split(String csv) {
+        ArrayList<String> result = new ArrayList<>();
+        if (csv == null) return result;
+        for (String spec : csv.split(",")) {
+            if (spec != null && !spec.isBlank()) result.add(spec.trim());
+        }
+        return result;
+    }
+
+    /** Ordered custom tile keys that may be injected; unavailable FPS is never included by callers. */
+    public static List<String> enabledKeys(boolean fiveG, boolean fps, boolean time) {
+        ArrayList<String> result = new ArrayList<>();
+        if (fiveG) result.add(FIVE_G);
+        if (fps) result.add(FPS);
+        if (time) result.add(FLOATING_TIME);
+        return result;
+    }
+
     public static List<String> merge(List<String> stock, boolean fiveG, boolean fps, boolean time) {
         LinkedHashSet<String> result = new LinkedHashSet<>();
         if (stock != null) {
@@ -19,9 +37,7 @@ public final class CustomTiles {
                 if (spec != null && !spec.isBlank()) result.add(spec);
             }
         }
-        if (fiveG) result.add(FIVE_G);
-        if (fps) result.add(FPS);
-        if (time) result.add(FLOATING_TIME);
+        result.addAll(enabledKeys(fiveG, fps, time));
         return new ArrayList<>(result);
     }
 }
