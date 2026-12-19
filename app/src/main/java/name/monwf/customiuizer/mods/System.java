@@ -4088,11 +4088,102 @@ public class System {
 
     private static boolean hasPendingFreeformRequest() {
         synchronized (freeformRequestLock) {
-            return pendingFreeformRequest != null;
+            FreeformRequest request = pendingFreeformRequest;
+            if (request != null && android.os.SystemClock.uptimeMillis() > request.expiresAt) {
+                pendingFreeformRequest = null;
+                logFreeform("consume expired dropped=true source=pendingProbe");
+                return false;
+            }
+            return request != null;
+        }
+    }
+
+    private static String freeformArgTypes(Object[] args) {
+        StringBuilder out = new StringBuilder();
+        if (args == null) return "null";
+        for (int i = 0; i < args.length; i++) {
+            if (i > 0) out.append(',');
+            Object arg = args[i];
+            out.append(i).append(':');
+            if (arg == null) {
+                out.append("null");
+            } else if (arg instanceof Boolean) {
+                out.append("Boolean=").append(arg);
+            } else {
+                String simple = arg.getClass().getSimpleName();
+                out.append(simple.isEmpty() ? arg.getClass().getName() : simple);
+            }
+        }
+        return out.toString();
+    }
+
+    private static int freeformLaunchUser(Object activityInfo) {
+        try {
+            Object appInfo = XposedHelpers.getObjectField(activityInfo, "applicationInfo");
+            int uid = XposedHelpers.getIntField(appInfo, "uid");
+            Object userId = XposedHelpers.callStaticMethod(UserHandle.class, "getUserId", uid);
+            return userId instanceof Integer ? (Integer) userId : -1;
+        } catch (Throwable ignored) {
+            return -1;
+        }
+    }
+
+    private static Object buildFreeformSafeOptions(Object service, Object[] hookArgs, String packageName,
+                                                   ClassLoader loader) {
+        if (packageName == null || hookArgs == null || hookArgs.length <= 9) return null;
+        try {
+            Object supervisor = hookArgs[9];
+            Object atms = ModuleHelper.getObjectFieldSilently(supervisor, "mService");
+            Object rawContext = ModuleHelper.getObjectFieldSilently(atms, "mContext");
+            if (!(rawContext instanceof Context context)) {
+                logFreeform("error stage=buildFreeformOptions reason=context_unavailable");
+                return null;
+            }
+            ActivityOptions options = android.util.MiuiMultiWindowUtils.getActivityOptions(
+                    context, packageName, true, false);
+            if (options == null) {
+                logFreeform("error stage=buildFreeformOptions reason=options_null");
+                return null;
+            }
+            try {
+                XposedHelpers.callMethod(options, "setFreeformAnimation", false);
+            } catch (Throwable ignored) {
+            }
+            int launchMode = -1;
+            try {
+                launchMode = XposedHelpers.getIntField(options, "mLaunchWindowingMode");
+            } catch (Throwable ignored) {
+            }
+            Bundle bundle = options.toBundle();
+            long token = Binder.clearCallingIdentity();
+            Object safeOptions;
+            try {
+                Class<?> safeClass = findClass("com.android.server.wm.SafeActivityOptions", loader);
+                safeOptions = XposedHelpers.callStaticMethod(safeClass, "fromBundle", bundle,
+                        Binder.getCallingPid(), Binder.getCallingUid());
+            } finally {
+                Binder.restoreCallingIdentity(token);
+            }
+            if (safeOptions == null) {
+                logFreeform("error stage=buildFreeformOptions reason=safeOptions_null optionClass="
+                        + options.getClass().getName());
+                return null;
+            }
+            logFreeform("built stage=freeformOptions mode=" + launchMode + " optionClass="
+                    + options.getClass().getName() + " safeClass=" + safeOptions.getClass().getName());
+            return safeOptions;
+        } catch (Throwable t) {
+            logFreeform("error stage=buildFreeformOptions exception=" + t.getClass().getName() + ":" + t.getMessage());
+            return null;
         }
     }
 
     private static boolean shouldOpenInFreeForm(Intent intent, String callingPackage, int launchUser) {
+        return shouldOpenInFreeForm(intent, callingPackage, launchUser, true);
+    }
+
+    private static boolean shouldOpenInFreeForm(Intent intent, String callingPackage, int launchUser,
+                                                boolean allowSharePolicy) {
         if (intent == null) {
             logFreeform("decide stage=shouldOpen result=false reason=target_unknown targetShape=unknown callerKind="
                     + FreeformRequestPolicy.callerKind(callingPackage) + " launchUser=" + launchUser);
@@ -4119,6 +4210,7 @@ public class System {
                 + " launchUser=" + launchUser + " targetKind=" + FreeformRequestPolicy.targetKind(pkgName)
                 + " targetShape=" + freeformIntentShape(intent) + " pending=" + pendingNow);
         boolean requested = consumeFreeformRequest(intent, callingPackage, launchUser);
+        if (requested || !allowSharePolicy) return requested;
         final boolean openFwWhenShare = MainModule.mPrefs.getBoolean("system_fw_forcein_actionsend");
         String compClassName = launchedComponent != null ? launchedComponent.getClassName() : "";
         boolean shareAllowed = false;
@@ -4276,8 +4368,10 @@ public class System {
             @Override
             protected void before(MethodHookParam param) throws Throwable {
                 Object[] hookArgs = param.getArgs();
-                Intent hookedIntent = hookArgs.length > 1 && hookArgs[1] instanceof Intent
-                        ? (Intent) hookArgs[1] : null;
+                // Actual descriptor: (IApplicationThread, ActivityInfo, Intent, String, boolean, int,
+                // String, SafeActivityOptions, ActivityRecord, ActivityTaskSupervisor, int, int).
+                Intent hookedIntent = hookArgs.length > 2 && hookArgs[2] instanceof Intent
+                        ? (Intent) hookArgs[2] : null;
                 String hookedKind = "unknown";
                 if (hookedIntent != null) {
                     ComponentName c = hookedIntent.getComponent();
@@ -4285,13 +4379,49 @@ public class System {
                     if (p != null) hookedKind = FreeformRequestPolicy.targetKind(p);
                 }
                 boolean callerPresent = hookArgs.length > 6 && hookArgs[6] instanceof String;
+                String rawCaller = callerPresent ? (String) hookArgs[6] : null;
+                String callerKind = FreeformRequestPolicy.callerKind(rawCaller);
                 boolean pendingNow = hasPendingFreeformRequest();
                 if (pendingNow || !"unsupported".equals(hookedKind)) {
-                    logFreeform("enter stage=freeformCheck callerKind="
-                            + FreeformRequestPolicy.callerKind(callerPresent ? (String) hookArgs[6] : null)
+                    logFreeform("enter stage=freeformCheck callerKind=" + callerKind
                             + " targetKind=" + hookedKind + " targetShape=" + freeformIntentShape(hookedIntent)
                             + " pending=" + pendingNow + " callerPresent=" + callerPresent
-                            + " argsLen=" + hookArgs.length);
+                            + " argsLen=" + hookArgs.length + " argTypes=[" + freeformArgTypes(hookArgs) + "]");
+                }
+                if ("systemui".equals(callerKind)) {
+                    // Real method returns the original options immediately when the calling process is
+                    // com.android.systemui, before it ever calls SecurityManagerInternal. Decide here
+                    // and return real freeform SafeActivityOptions instead of trying to steer that bypass.
+                    int launchUser = freeformLaunchUser(hookArgs.length > 1 ? hookArgs[1] : null);
+                    boolean requested = false;
+                    if (pendingNow) {
+                        requested = shouldOpenInFreeForm(hookedIntent, rawCaller, launchUser, false);
+                    } else {
+                        logFreeform("decide stage=freeformCheck requested=false pending=false targetShape="
+                                + freeformIntentShape(hookedIntent));
+                    }
+                    if (requested) {
+                        ComponentName c = hookedIntent == null ? null : hookedIntent.getComponent();
+                        String targetPkg = c != null ? c.getPackageName()
+                                : (hookedIntent == null ? null : hookedIntent.getPackage());
+                        logFreeform("override stage=freeformCheck requested=true launchUser=" + launchUser
+                                + " targetKind=" + FreeformRequestPolicy.targetKind(targetPkg)
+                                + " buildFreeform=true nativeEarlyReturnSuppressed=true");
+                        Object safeOptions = buildFreeformSafeOptions(param.getThisObject(), hookArgs,
+                                targetPkg, loader);
+                        if (safeOptions != null) {
+                            param.returnAndSkip(safeOptions);
+                            logFreeform("override returned stage=freeformCheck resultType="
+                                    + safeOptions.getClass().getName() + " requested=true once=true");
+                            return;
+                        }
+                        logFreeform("error stage=freeformCheck reason=build_options_failed fallback=nativeOriginal");
+                    } else {
+                        logFreeform("native stage=freeformCheck action=keepSystemUiEarlyReturn requested=false"
+                                + " pendingAfter=" + hasPendingFreeformRequest());
+                    }
+                    freeformCallingPackage = "SkipCheck";
+                    return;
                 }
                 if (param.getArgs()[1] != null) {
                     Object safeOptions = param.getArgs()[7];
@@ -4303,12 +4433,13 @@ public class System {
                             return;
                         }
                     }
-                    freeformCallingPackage = (String) param.getArgs()[6];
+                    freeformCallingPackage = rawCaller;
                 }
             }
         });
         logFreeform("hook MiuiFreeformServiceImpl.checkStartActivityByFreeForm=" + freeformHooked
-                + " callerArgIndex=6 safeOptionsArgIndex=7");
+                + " intentArgIndex=2 callerArgIndex=6 safeOptionsArgIndex=7 dispatcherArgIndex=9"
+                + " systemUiEarlyReturnOverride=true");
     }
 
     public static void MultiWindowPlusHook(SystemServerStartingParam lpparam) {
