@@ -1731,10 +1731,43 @@ public class System {
                     boolean systemOn = Settings.System.getInt(mContext.getContentResolver(),
                             "haptic_feedback_enabled", 1) != 0;
                     int action = TileAction.haptic(mode, state, systemOn, ignoreSystem);
-                    if (action == 2) {
-                        Helpers.performLightVibration(mContext, ignoreSystem);
-                    } else if (action == 3) {
-                        Helpers.performStrongVibration(mContext, ignoreSystem);
+                    if (action == 2 || action == 3) {
+                        final Context delayedContext = mContext;
+                        final int delayedAction = action;
+                        final int delayedMode = mode;
+                        final boolean delayedIgnore = ignoreSystem;
+                        try {
+                            android.util.Log.e("ButianHaptic", "ButianHaptic schedule mode=" + delayedMode
+                                    + " state=" + state + " systemOn=" + systemOn
+                                    + " ignore=" + delayedIgnore + " action=" + delayedAction + " delayMs=180");
+                        } catch (Throwable ignoredLog) {
+                        }
+                        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+                            @Override
+                            public void run() {
+                                try {
+                                    android.util.Log.e("ButianHaptic", "ButianHaptic delayed run mode="
+                                            + delayedMode + " ignore=" + delayedIgnore + " action=" + delayedAction);
+                                } catch (Throwable ignoredLog) {
+                                }
+                                try {
+                                    // MIUI's legacy constants are swapped relative to their sensory result:
+                                    // isStrong=true -> LONG_PRESS -> CLICK(0,.625); false -> VIRTUAL_KEY -> HEAVY_CLICK(5,1).
+                                    if (delayedAction == 2) {
+                                        Helpers.performStrongVibration(delayedContext, delayedIgnore);
+                                    } else {
+                                        Helpers.performLightVibration(delayedContext, delayedIgnore);
+                                    }
+                                    try {
+                                        android.util.Log.e("ButianHaptic", "ButianHaptic delayed returned mode="
+                                                + delayedMode + " action=" + delayedAction);
+                                    } catch (Throwable ignoredLog) {
+                                    }
+                                } catch (Throwable t) {
+                                    XposedHelpers.log("Quick tile haptic delayed: " + t.getClass().getSimpleName());
+                                }
+                            }
+                        }, 180L);
                     }
                 } catch (Throwable t) {
                     XposedHelpers.log("Quick tile haptic: " + t.getClass().getSimpleName());
