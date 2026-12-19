@@ -7,6 +7,8 @@ public final class TileAction {
     public static final int EFFECT_HEAVY_CLICK = 5;
     /** VibrationAttributes.FLAG_BYPASS_USER_VIBRATION_INTENSITY_OFF. */
     public static final int FLAG_BYPASS_USER_VIBRATION_INTENSITY_OFF = 2;
+    /** If the native POST click was not suppressed, let its POP finish before our custom effect. */
+    public static final int NATIVE_POP_FALLBACK_DELAY_MS = 160;
 
     private TileAction() {}
 

@@ -728,7 +728,7 @@ public class Helpers {
     /** Logcat-visible plus Xposed-log diagnostic for the quick-tile haptic repair path. */
     public static void logTileHaptic(String message) {
         try {
-            android.util.Log.i("ButianHaptic", "ButianHaptic " + message);
+            android.util.Log.e("ButianHaptic", "ButianHaptic " + message);
         } catch (Throwable ignored) {
         }
         try {

@@ -144,6 +144,17 @@ public class SystemUI {
     private final static String StatusBarCls = "com.android.systemui.statusbar.phone.CentralSurfacesImpl";
     private static final Map<ClassLoader, Set<String>> panelFeatures = new WeakHashMap<>();
 
+    private static final ThreadLocal<Long> tileHapticSuppressedAt = new ThreadLocal<>();
+
+    /** Consumed by System's QSTileImpl.click after-hook on the same thread. */
+    public static boolean consumeNativeTileHapticSuppression() {
+        Long at = tileHapticSuppressedAt.get();
+        tileHapticSuppressedAt.remove();
+        if (at == null) return false;
+        long age = android.os.SystemClock.uptimeMillis() - at;
+        return age >= 0 && age <= 100;
+    }
+
     /**
      * Installs one control-center feature at most once per live plugin loader. Failed installs
      * stay unrecorded so a later loader can retry; the weak map never pins an old loader.
@@ -2233,6 +2244,7 @@ public class SystemUI {
                                 }
                             }
                             if (tileCaller) {
+                                tileHapticSuppressedAt.set(android.os.SystemClock.uptimeMillis());
                                 param.returnAndSkip(null);
                                 Helpers.logTileHaptic("native postClick suppressed mode=" + mode);
                             } else {

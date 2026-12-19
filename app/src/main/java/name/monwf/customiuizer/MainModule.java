@@ -442,10 +442,36 @@ public class MainModule extends XposedModule {
             int qsHapticMode = mPrefs.getStringAsInt("system_qshaptics", 1);
             if (qsHapticMode > 1) {
                 try {
+                    android.util.Log.e("ButianHaptic", "ButianHaptic MainModule primary register mode=" + qsHapticMode);
+                } catch (Throwable ignoredLog) {
+                }
+                try {
                     Helpers.logTileHaptic("MainModule onPackageReady dispatch QSHapticHook mode=" + qsHapticMode);
                     System.QSHapticHook(lpparam);
                 } catch (Throwable t) {
                     Helpers.logTileHaptic("MainModule QSHapticHook dispatch error=" + t.getClass().getName());
+                }
+                try {
+                    android.util.Log.e("ButianHaptic", "ButianHaptic MainModule fallback register mode=" + qsHapticMode);
+                } catch (Throwable ignoredLog) {
+                }
+                try {
+                    ModuleHelper.hookAllMethods("com.android.systemui.qs.tileimpl.QSTileImpl",
+                            lpparam.getClassLoader(), "click", new MethodHook() {
+                                @Override
+                                protected void after(final MethodHookParam param) throws Throwable {
+                                    try {
+                                        android.util.Log.e("ButianHaptic",
+                                                "ButianHaptic fallback after invoked");
+                                    } catch (Throwable ignoredLog) {
+                                    }
+                                    System.dispatchQSHapticAfter(param, "fallback");
+                                }
+                            });
+                    Helpers.logTileHaptic("MainModule independent fallback hook registered mode=" + qsHapticMode);
+                } catch (Throwable t) {
+                    Helpers.logTileHaptic("MainModule fallback hook error=" + t.getClass().getName()
+                            + ":" + t.getMessage());
                 }
             }
             if (mPrefs.getBoolean("system_cc_collapse_after_clicked")) SystemUI.CollapseCCAfterClickHook(lpparam);

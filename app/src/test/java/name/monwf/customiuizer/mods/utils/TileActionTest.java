@@ -43,6 +43,7 @@ public class TileActionTest {
     public void exportsBypassFlagOnlyWhenIgnoreOffIsRequested() {
         assertEquals(0, TileAction.hapticAttributeFlags(false));
         assertEquals(2, TileAction.hapticAttributeFlags(true));
+        assertEquals(160, TileAction.NATIVE_POP_FALLBACK_DELAY_MS);
     }
 
     @Test
