@@ -53,6 +53,11 @@
 			android:summary="@string/miuizer_show_launchericon_summ"
 			android:title="@string/miuizer_show_launchericon_title"
 			android:defaultValue="true" />
+		<name.monwf.customiuizer.prefs.CheckBoxPreferenceEx
+			android:key="pref_key_miuizer_show_unverified"
+			android:title="@string/miuizer_show_unverified_title"
+			android:summary="@string/miuizer_show_unverified_summ"
+			android:defaultValue="false" />
 	</name.monwf.customiuizer.prefs.PreferenceCategoryEx>
 
 	<name.monwf.customiuizer.prefs.PreferenceCategoryEx

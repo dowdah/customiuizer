@@ -42,6 +42,7 @@ import name.monwf.customiuizer.mods.utils.PrefLookup;
 import name.monwf.customiuizer.mods.utils.ResourceHooks;
 import name.monwf.customiuizer.mods.utils.XposedHelpers;
 import name.monwf.customiuizer.utils.ChargingWakePolicy;
+import name.monwf.customiuizer.utils.FeatureCatalog;
 import name.monwf.customiuizer.utils.PrefMap;
 
 import name.monwf.customiuizer.utils.Helpers;
@@ -68,8 +69,12 @@ public class MainModule extends XposedModule {
         Map<String, ?> allPrefs = readPrefs.getAll();
         if (allPrefs == null || allPrefs.isEmpty())
             XposedHelpers.log("Empty preferences!");
-        else
-            mPrefs.putAll(allPrefs);
+        else {
+            Map<String, Object> filtered = FeatureCatalog.filterHostPrefs(allPrefs);
+            synchronized (mPrefs) {
+                mPrefs.putAll(filtered);
+            }
+        }
     }
 
     private void loadDexKit(PackageReadyParam lpparam) {
@@ -84,16 +89,31 @@ public class MainModule extends XposedModule {
         mListener = new SharedPreferences.OnSharedPreferenceChangeListener() {
             @Override
             public void onSharedPreferenceChanged(SharedPreferences sharedPreferences, @Nullable String key) {
-                Object val = sharedPreferences.getAll().get(key);
-                if (val == null) {
-//                    XposedHelpers.log(processName + " key removed: " + key);
-                    mPrefs.remove(key);
+                Map<String, ?> allPrefs = sharedPreferences.getAll();
+                if (key == null || FeatureCatalog.SHOW_UNVERIFIED_KEY.equals(key)) {
+                    Map<String, Object> filtered = FeatureCatalog.filterHostPrefs(allPrefs);
+                    synchronized (mPrefs) {
+                        mPrefs.keySet().retainAll(filtered.keySet());
+                        mPrefs.putAll(filtered);
+                    }
+                    if (!ignoreKeys.contains(key)) {
+                        ModuleHelper.handlePreferenceChanged(key);
+                    }
+                    return;
                 }
-                else {
-//                    XposedHelpers.log(processName + " key changed: " + key);
-                    mPrefs.put(key, val);
+                Object val = allPrefs.get(key);
+                boolean experimental = FeatureCatalog.isExperimentalEnabled(allPrefs);
+                boolean notify;
+                synchronized (mPrefs) {
+                    if (val == null || !FeatureCatalog.allowHostKey(key, experimental)) {
+                        boolean removed = mPrefs.remove(key) != null;
+                        notify = val == null || removed;
+                    } else {
+                        mPrefs.put(key, val);
+                        notify = true;
+                    }
                 }
-                if (!ignoreKeys.contains(key)) {
+                if (notify && !ignoreKeys.contains(key)) {
                     ModuleHelper.handlePreferenceChanged(key);
                 }
             }

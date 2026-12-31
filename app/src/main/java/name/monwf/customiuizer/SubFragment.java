@@ -134,18 +134,22 @@ public class SubFragment extends PreferenceFragmentBase {
     public void onStart() {
         super.onStart();
         if (highlightKey != null) {
-            RecyclerView mList = getListView();
-            int position = ((PreferenceGroup.PreferencePositionCallback) mList.getAdapter())
-                .getPreferenceAdapterPosition(highlightKey);
+            final String targetKey = highlightKey;
             highlightKey = null;
-            if (position < 9) return;
-            RecyclerView.SmoothScroller smoothScroller = new LinearSmoothScroller(mList.getContext()) {
-                @Override protected int getVerticalSnapPreference() {
-                    return LinearSmoothScroller.SNAP_TO_START;
-                }
-            };
-            smoothScroller.setTargetPosition(position);
-            getView().postDelayed(() -> {
+            View view = getView();
+            if (view != null) view.postDelayed(() -> {
+                if (!isAdded() || getView() == null) return;
+                RecyclerView mList = getListView();
+                if (mList == null || mList.getAdapter() == null || mList.getLayoutManager() == null) return;
+                int position = ((PreferenceGroup.PreferencePositionCallback) mList.getAdapter())
+                    .getPreferenceAdapterPosition(targetKey);
+                if (position < 9) return;
+                RecyclerView.SmoothScroller smoothScroller = new LinearSmoothScroller(mList.getContext()) {
+                    @Override protected int getVerticalSnapPreference() {
+                        return LinearSmoothScroller.SNAP_TO_START;
+                    }
+                };
+                smoothScroller.setTargetPosition(position);
                 mList.getLayoutManager().startSmoothScroll(smoothScroller);
             }, 380);
         }

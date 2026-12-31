@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.SpannableStringBuilder;
 import android.text.TextUtils;
 import android.view.Menu;
 import android.view.MenuInflater;
@@ -22,7 +23,9 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.fragment.app.Fragment;
 import androidx.preference.Preference;
+import androidx.preference.PreferenceCategory;
 import androidx.preference.PreferenceFragmentCompat;
+import androidx.preference.PreferenceGroup;
 import androidx.preference.PreferenceGroupAdapter;
 import androidx.preference.PreferenceManager;
 import androidx.preference.PreferenceScreen;
@@ -33,12 +36,14 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
 import name.monwf.customiuizer.mods.GlobalActions;
 import name.monwf.customiuizer.subs.WebPage;
 import name.monwf.customiuizer.utils.AppHelper;
+import name.monwf.customiuizer.utils.FeatureCatalog;
 import name.monwf.customiuizer.utils.Helpers;
 import name.monwf.customiuizer.utils.PreferenceBackup;
 import name.monwf.customiuizer.utils.PreferenceSync;
@@ -56,6 +61,11 @@ public class PreferenceFragmentBase extends PreferenceFragmentCompat {
     private long scopeGeneration = -1;
     private SharedPreferences scopePreferences;
     private static final int SCOPE_HINT_TAG_KEY = R.id.scope_summary_binding;
+    private static final int EXPERIMENTAL_BADGE_TAG_KEY = R.id.scope_summary_binding;
+    private final Set<String> initiallyHiddenKeys = new HashSet<>();
+    private boolean initialVisibilityCaptured = false;
+    private boolean catalogStateInitialized = false;
+    private boolean lastCatalogExperimental = false;
     private final SharedPreferences.OnSharedPreferenceChangeListener scopePreferenceListener =
             (preferences, key) -> onScopeInputsChanged();
 
@@ -97,6 +107,14 @@ public class PreferenceFragmentBase extends PreferenceFragmentCompat {
         }
     }
 
+    private static final class TitleBadgeBinding {
+        final CharSequence baseText;
+
+        TitleBadgeBinding(CharSequence baseText) {
+            this.baseText = baseText;
+        }
+    }
+
     private final class ScopeHintAdapter extends PreferenceGroupAdapter {
         ScopeHintAdapter(PreferenceScreen preferenceScreen) {
             super(preferenceScreen);
@@ -105,13 +123,17 @@ public class PreferenceFragmentBase extends PreferenceFragmentCompat {
         @Override
         public void onBindViewHolder(PreferenceViewHolder holder, int position) {
             clearScopeSummary(holder.itemView);
+            clearExperimentalBadge(holder.itemView);
             super.onBindViewHolder(holder, position);
-            decorateScopeHint(holder.itemView, getItem(position));
+            Preference item = getItem(position);
+            decorateExperimentalBadge(holder.itemView, item);
+            decorateScopeHint(holder.itemView, item);
         }
 
         @Override
         public void onViewRecycled(PreferenceViewHolder holder) {
             clearScopeSummary(holder.itemView);
+            clearExperimentalBadge(holder.itemView);
             super.onViewRecycled(holder);
         }
     }
@@ -181,8 +203,153 @@ public class PreferenceFragmentBase extends PreferenceFragmentCompat {
         return label == null || label.length() == 0 ? packageName : label.toString();
     }
 
+    private static void clearExperimentalBadge(View itemView) {
+        TextView title = itemView.findViewById(android.R.id.title);
+        if (title == null) return;
+        Object tag = title.getTag(EXPERIMENTAL_BADGE_TAG_KEY);
+        if (!(tag instanceof TitleBadgeBinding binding)) return;
+        title.setText(binding.baseText);
+        title.setTag(EXPERIMENTAL_BADGE_TAG_KEY, null);
+    }
+
+    private void decorateExperimentalBadge(View itemView, Preference preference) {
+        if (preference == null || preference instanceof PreferenceCategory) return;
+        String key = preference.getKey();
+        if (key == null || key.isEmpty()) return;
+        boolean experimental = catalogStateInitialized
+                ? lastCatalogExperimental
+                : Helpers.isExperimentalFromContext(getValidContext());
+        if (!FeatureCatalog.needsExperimentalBadge(key, experimental)) return;
+        TextView title = itemView.findViewById(android.R.id.title);
+        if (title == null) return;
+        CharSequence base = title.getText();
+        if (base == null) return;
+        SpannableStringBuilder badged = new SpannableStringBuilder(base);
+        badged.append(' ').append(getString(R.string.miuizer_experimental_tag));
+        title.setTag(EXPERIMENTAL_BADGE_TAG_KEY, new TitleBadgeBinding(base));
+        title.setText(badged);
+    }
+
+    protected final void ensureInitialVisibilityCaptured(PreferenceGroup root) {
+        if (initialVisibilityCaptured || root == null) return;
+        captureInitialVisibility(root);
+        initialVisibilityCaptured = true;
+    }
+
+    private void captureInitialVisibility(PreferenceGroup group) {
+        for (int i = 0; i < group.getPreferenceCount(); i++) {
+            Preference child = group.getPreference(i);
+            String key = child.getKey();
+            if (key != null && !child.isVisible()) {
+                initiallyHiddenKeys.add(key);
+            }
+            if (child instanceof PreferenceGroup childGroup) {
+                captureInitialVisibility(childGroup);
+            }
+        }
+    }
+
+    protected final boolean isInitiallyHidden(String key) {
+        return key != null && initiallyHiddenKeys.contains(key);
+    }
+
+    protected final boolean recordCatalogExperimentalState(boolean experimental) {
+        boolean expChanged = !catalogStateInitialized || lastCatalogExperimental != experimental;
+        lastCatalogExperimental = experimental;
+        catalogStateInitialized = true;
+        return expChanged;
+    }
+
+    protected final void notifyCatalogChanged(boolean expChanged, boolean visibilityChanged) {
+        if (!expChanged && !visibilityChanged) return;
+        RecyclerView listView = getListView();
+        if (listView == null) return;
+        RecyclerView.Adapter<?> adapter = listView.getAdapter();
+        if (adapter == null) return;
+        if (listView.isComputingLayout()) {
+            listView.post(adapter::notifyDataSetChanged);
+        } else {
+            adapter.notifyDataSetChanged();
+        }
+    }
+
+    protected final void applyCatalogVisibility() {
+        applyCatalogVisibility(Helpers.isExperimentalFromContext(getValidContext()));
+    }
+
+    protected void applyCatalogVisibility(boolean experimental) {
+        PreferenceScreen screen = getPreferenceScreen();
+        if (screen == null) return;
+        ensureInitialVisibilityCaptured(screen);
+        boolean expChanged = recordCatalogExperimentalState(experimental);
+        boolean[] changedOut = new boolean[]{false};
+        Map<Integer, Boolean> subpageCache = new HashMap<>();
+        applyGroupVisibility(screen, experimental, subpageCache, changedOut);
+        notifyCatalogChanged(expChanged, changedOut[0]);
+    }
+
+    private boolean applyGroupVisibility(PreferenceGroup group, boolean experimental,
+                                         Map<Integer, Boolean> subpageCache, boolean[] changedOut) {
+        Context context = getValidContext();
+        boolean sectionHasVisible = false;
+        boolean groupHasVisible = false;
+        for (int i = group.getPreferenceCount() - 1; i >= 0; i--) {
+            Preference child = group.getPreference(i);
+            if (child instanceof PreferenceCategory category) {
+                if (category.getPreferenceCount() > 0) {
+                    boolean childHasVisible = applyGroupVisibility(category, experimental, subpageCache, changedOut);
+                    boolean hiddenInitially = isInitiallyHidden(category.getKey());
+                    boolean targetVisible = !hiddenInitially && childHasVisible;
+                    if (category.isVisible() != targetVisible) {
+                        category.setVisible(targetVisible);
+                        changedOut[0] = true;
+                    }
+                    if (targetVisible) {
+                        groupHasVisible = true;
+                    }
+                    sectionHasVisible = false;
+                } else {
+                    boolean hiddenInitially = isInitiallyHidden(category.getKey());
+                    boolean targetVisible = !hiddenInitially && sectionHasVisible;
+                    if (category.isVisible() != targetVisible) {
+                        category.setVisible(targetVisible);
+                        changedOut[0] = true;
+                    }
+                    sectionHasVisible = false;
+                }
+            } else {
+                String key = child.getKey();
+                boolean hiddenInitially = isInitiallyHidden(key);
+                boolean targetVisible;
+                if (hiddenInitially) {
+                    targetVisible = false;
+                } else if (key != null && Helpers.SUBPAGE_XML_BY_KEY.containsKey(key)) {
+                    Integer subXml = Helpers.SUBPAGE_XML_BY_KEY.get(key);
+                    targetVisible = subXml != null && Helpers.hasVisibleItemInXml(context, subXml, null, experimental, subpageCache);
+                } else if (key != null) {
+                    targetVisible = FeatureCatalog.isVisible(key, experimental);
+                } else {
+                    targetVisible = true;
+                }
+                if (child.isVisible() != targetVisible) {
+                    child.setVisible(targetVisible);
+                    changedOut[0] = true;
+                }
+                if (targetVisible) {
+                    sectionHasVisible = true;
+                    groupHasVisible = true;
+                }
+            }
+        }
+        return groupHasVisible;
+    }
+
     private void onScopeInputsChanged() {
         if (getView() == null) return;
+        boolean exp = Helpers.isExperimentalFromContext(getValidContext());
+        if (catalogStateInitialized && exp != lastCatalogExperimental) {
+            applyCatalogVisibility(exp);
+        }
         scopeStale = true;
         refreshScopeDependentViews();
         PreferenceSync sync = preferenceSync();
@@ -208,7 +375,7 @@ public class PreferenceFragmentBase extends PreferenceFragmentCompat {
         return scopeStale;
     }
 
-    private PreferenceSync preferenceSync() {
+    protected PreferenceSync preferenceSync() {
         Activity activity = getActivity();
         if (activity != null && activity.getApplication() instanceof MainApplication) {
             return ((MainApplication) activity.getApplication()).preferenceSync();
@@ -253,6 +420,9 @@ public class PreferenceFragmentBase extends PreferenceFragmentCompat {
 
     @Override
     public void onCreatePreferences(@Nullable Bundle savedInstanceState, @Nullable String rootKey) {
+        initialVisibilityCaptured = false;
+        initiallyHiddenKeys.clear();
+        catalogStateInitialized = false;
         getPreferenceManager().setSharedPreferencesName(AppHelper.prefsName);
         getPreferenceManager().setSharedPreferencesMode(Context.MODE_PRIVATE);
     }
@@ -411,6 +581,7 @@ public class PreferenceFragmentBase extends PreferenceFragmentCompat {
     @Override
     public void onStart() {
         super.onStart();
+        applyCatalogVisibility();
         scopePreferences = AppHelper.appPrefs;
         if (scopePreferences != null) {
             scopePreferences.registerOnSharedPreferenceChangeListener(scopePreferenceListener);
@@ -429,6 +600,7 @@ public class PreferenceFragmentBase extends PreferenceFragmentCompat {
     @Override
     public void onResume() {
         super.onResume();
+        applyCatalogVisibility();
         scopeStale = true;
         refreshScopeDependentViews();
         PreferenceSync sync = preferenceSync();

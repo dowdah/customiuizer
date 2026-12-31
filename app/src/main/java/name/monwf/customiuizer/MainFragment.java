@@ -49,6 +49,7 @@ import name.monwf.customiuizer.subs.Launcher;
 import name.monwf.customiuizer.subs.System;
 import name.monwf.customiuizer.subs.Various;
 import name.monwf.customiuizer.utils.AppHelper;
+import name.monwf.customiuizer.utils.FeatureCatalog;
 import name.monwf.customiuizer.utils.Helpers;
 import name.monwf.customiuizer.utils.ModData;
 import name.monwf.customiuizer.utils.ModSearchAdapter;
@@ -282,6 +283,25 @@ public class MainFragment extends PreferenceFragmentBase {
 			}
 		});
 
+		Preference showUnverified = findPreference(FeatureCatalog.SHOW_UNVERIFIED_KEY);
+		if (showUnverified != null) {
+			updateShowUnverifiedSummary(Helpers.isExperimentalFromContext(getValidContext()));
+			showUnverified.setOnPreferenceChangeListener((preference, newValue) -> {
+				boolean enabled = Boolean.TRUE.equals(newValue);
+				updateShowUnverifiedSummary(enabled);
+				applyCatalogVisibility(enabled);
+				Helpers.getAllMods(requireContext(), true, enabled);
+				View view = getView();
+				if (view != null) {
+					view.post(() -> {
+						PreferenceSync sync = preferenceSync();
+						if (sync != null) sync.refreshScope();
+					});
+				}
+				return true;
+			});
+		}
+
 		findPreference("pref_key_github").setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
 			@Override
 			public boolean onPreferenceClick(Preference pref) {
@@ -349,6 +369,29 @@ public class MainFragment extends PreferenceFragmentBase {
 				return true;
 			}
 		});
+	}
+
+	@Override
+	public void onResume() {
+		super.onResume();
+		updateShowUnverifiedSummary(Helpers.isExperimentalFromContext(getValidContext()));
+	}
+
+	private void updateShowUnverifiedSummary(boolean experimental) {
+		Preference showUnverified = findPreference(FeatureCatalog.SHOW_UNVERIFIED_KEY);
+		if (showUnverified == null) return;
+		if (experimental) {
+			showUnverified.setSummary(R.string.miuizer_show_unverified_on_summ);
+			return;
+		}
+		Map<String, ?> stored = AppHelper.appPrefs != null ? AppHelper.appPrefs.getAll() : Map.of();
+		int pausedCount = FeatureCatalog.countPausedLegacyKeys(stored);
+		if (pausedCount > 0) {
+			showUnverified.setSummary(getString(R.string.miuizer_show_unverified_summ)
+					+ "\n" + getString(R.string.miuizer_paused_legacy_summary, pausedCount));
+		} else {
+			showUnverified.setSummary(R.string.miuizer_show_unverified_summ);
+		}
 	}
 
 	@Override

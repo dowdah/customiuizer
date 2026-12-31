@@ -165,6 +165,11 @@ public final class ScopeHintTest {
         Map<String, Object> stored = new LinkedHashMap<>();
         stored.put("pref_key_miuizer_settingsiconpos", "2");
         stored.put("pref_key_various_gboardpadding_port", 12);
+        Map<String, Object> defaultEffective = ScopeAudit.effectivePreferences(stored);
+        assertFalse(defaultEffective.containsKey("pref_key_various_gboardpadding_port"));
+        assertTrue(ScopeAudit.unresolved(defaultEffective, null).isEmpty());
+
+        stored.put(FeatureCatalog.SHOW_UNVERIFIED_KEY, true);
         Map<String, Object> effective = ScopeAudit.effectivePreferences(stored);
         String ime = null;
         Set<String> unresolved = ScopeAudit.unresolved(effective, ime);

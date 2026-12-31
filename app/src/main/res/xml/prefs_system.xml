@@ -955,13 +955,13 @@
 		<name.monwf.customiuizer.prefs.CheckBoxPreferenceEx
 			android:key="pref_key_system_fw_splitscreen"
 			android:title="@string/system_fw_splitscreen_title"
-			android:summary="@string/butian_split_summary"
+			android:summary="@string/system_fw_splitscreen_summ_nuwa"
 			android:defaultValue="false" />
 
 		<name.monwf.customiuizer.prefs.CheckBoxPreferenceEx
 			android:key="pref_key_system_fw_forcein_actionsend"
 			android:title="@string/system_fw_forcein_actionsend_title"
-			android:summary="@string/butian_share_summary"
+			android:summary="@string/system_fw_forcein_actionsend_summ_nuwa"
 			android:defaultValue="false" />
 
 		<name.monwf.customiuizer.prefs.CheckBoxPreferenceEx

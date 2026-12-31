@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="miuizer_show_unverified_title">显示未验证上游项</string>
+    <string name="miuizer_show_unverified_summ">默认仅显示已实测功能。开启后可查看并测试其余上游项（需重启目标应用或系统框架）</string>
+    <string name="miuizer_show_unverified_on_summ">实验模式已开启：未验证项带有 [实验] 标记，修改后需重启目标应用或系统框架生效；永久禁用项仍不可用</string>
+    <string name="miuizer_paused_legacy_summary">当前有 %1$d 项未验证旧配置已暂停生效，原值已保留</string>
+    <string name="miuizer_experimental_tag">[实验]</string>
+    <string name="system_fw_splitscreen_summ_nuwa">在最近任务中为原生支持分屏的应用提供分屏联动，不修改系统限制名单</string>
+    <string name="system_fw_forcein_actionsend_summ_nuwa">将白名单/非黑名单应用的显式分享以小窗打开（遵循系统启动确认与可见性限制）</string>
+</resources>

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.text.Spannable;
 import android.text.SpannableString;
+import android.text.SpannableStringBuilder;
 import android.text.style.ForegroundColorSpan;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -24,6 +25,7 @@ public class ModSearchAdapter extends BaseAdapter implements Filterable {
 	private final ItemFilter mFilter = new ItemFilter();
 	private final CopyOnWriteArrayList<ModData> modsList = new CopyOnWriteArrayList<ModData>();
 	private String filterString = "";
+	private volatile boolean showExperimentalBadge = false;
 
 	@SuppressLint("WrongConstant")
 	public ModSearchAdapter(Context context) {
@@ -68,12 +70,22 @@ public class ModSearchAdapter extends BaseAdapter implements Filterable {
 		ModData ad = getItem(position);
 
 		int start = ad.title.toLowerCase().indexOf(filterString);
-		if (start >= 0) {
+		CharSequence displayTitle;
+		if (start >= 0 && !filterString.isEmpty()) {
 			Spannable spannable = new SpannableString(ad.title);
 			spannable.setSpan(new ForegroundColorSpan(Helpers.markColorVibrant), start, start + filterString.length(), Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-			itemTitle.setText(spannable, TextView.BufferType.SPANNABLE);
+			displayTitle = spannable;
 		} else {
-			itemTitle.setText(ad.title);
+			displayTitle = ad.title;
+		}
+		if (showExperimentalBadge && FeatureCatalog.needsExperimentalBadge(ad.key, true)) {
+			SpannableStringBuilder badged = new SpannableStringBuilder(displayTitle);
+			badged.append(' ').append(row.getContext().getString(R.string.miuizer_experimental_tag));
+			itemTitle.setText(badged, TextView.BufferType.SPANNABLE);
+		} else if (displayTitle instanceof Spannable) {
+			itemTitle.setText(displayTitle, TextView.BufferType.SPANNABLE);
+		} else {
+			itemTitle.setText(displayTitle);
 		}
 		itemSummary.setText(ad.breadcrumbs);
 
@@ -84,9 +96,11 @@ public class ModSearchAdapter extends BaseAdapter implements Filterable {
 		@Override
 		protected FilterResults performFiltering(CharSequence constraint) {
 			filterString = constraint.toString().toLowerCase();
+			showExperimentalBadge = Helpers.isLastModsExperimental();
+			final ArrayList<ModData> snapshot = Helpers.allModsList;
 			final ArrayList<ModData> nlist = new ArrayList<ModData>();
 
-			for (ModData filterableData: Helpers.allModsList) {
+			for (ModData filterableData: snapshot) {
 				if (constraint.toString().equals(Helpers.NEW_MODS_SEARCH_QUERY)) {
 					if (Helpers.newMods.contains(filterableData.key)) nlist.add(filterableData);
 				} else if (filterableData.title.toLowerCase().contains(filterString)) nlist.add(filterableData);

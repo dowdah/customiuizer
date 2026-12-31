@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="miuizer_show_unverified_title">Show unverified upstream mods</string>
+    <string name="miuizer_show_unverified_summ">Only verified mods are shown by default. Enable to view and test remaining upstream mods (restart target app or framework).</string>
+    <string name="miuizer_show_unverified_on_summ">Experimental mode enabled: unverified items show [Exp]. Restart target apps or system framework to apply; permanently disabled items stay hidden.</string>
+    <string name="miuizer_paused_legacy_summary">%1$d unverified legacy setting(s) paused; original values preserved</string>
+    <string name="miuizer_experimental_tag">[Exp]</string>
+    <string name="system_fw_splitscreen_summ_nuwa">Coordinate split-screen in Recents for apps natively supporting it without modifying system restriction lists</string>
+    <string name="system_fw_forcein_actionsend_summ_nuwa">Open explicit share intents from allowed apps in freeform (respects system launch confirmation and visibility limits)</string>
+</resources>

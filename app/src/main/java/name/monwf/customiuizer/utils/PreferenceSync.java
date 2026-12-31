@@ -73,7 +73,7 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
     @Keep // Android keeps only a weak reference; the release shrinker must retain the owner field.
     private final SharedPreferences.OnSharedPreferenceChangeListener listener =
             (preferences, key) -> {
-                if (key == null || isFeatureKey(key)) worker.execute(() -> schedule(BATCH_DELAY_MS));
+                if (key == null || isRemoteKey(key)) worker.execute(() -> schedule(BATCH_DELAY_MS));
             };
     private XposedService service;
     private long serviceGeneration;
@@ -276,12 +276,17 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
     static Set<String> differences(Map<String, ?> desired, Map<String, ?> current) {
         Set<String> keys = new HashSet<>(desired.keySet());
         keys.addAll(current.keySet());
-        keys.removeIf(key -> !isFeatureKey(key) || Objects.equals(desired.get(key), current.get(key)));
+        keys.removeIf(key -> !isRemoteKey(key) || Objects.equals(desired.get(key), current.get(key)));
         return keys;
     }
 
+    public static boolean isRemoteKey(String key) {
+        return key != null && (FeatureCatalog.SHOW_UNVERIFIED_KEY.equals(key) || isFeatureKey(key));
+    }
+
     public static boolean isFeatureKey(String key) {
-        return !key.equals("pref_key_systemui_restart_time")
+        return key != null
+                && !key.equals("pref_key_systemui_restart_time")
                 && !key.startsWith("pref_key_eufixer_ui_")
                 && (key.startsWith("pref_key_system_") || key.startsWith("pref_key_systemui_")
                 || key.startsWith("pref_key_controls_") || key.startsWith("pref_key_launcher_")

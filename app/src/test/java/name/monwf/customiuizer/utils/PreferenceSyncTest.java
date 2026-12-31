@@ -170,6 +170,32 @@ public final class PreferenceSyncTest {
     }
 
     @Test
+    public void syncsShowUnverifiedKeyRemotelyWithoutTreatingItAsFeatureKey() {
+        String key = FeatureCatalog.SHOW_UNVERIFIED_KEY;
+        assertFalse(PreferenceSync.isFeatureKey(key));
+        assertTrue(PreferenceSync.isRemoteKey(key));
+        assertFalse(PreferenceSync.isRemoteKey("pref_key_miuizer_locale"));
+        assertFalse(PreferenceSync.isRemoteKey("pref_key_eufixer_ui_smartcards_status"));
+        assertFalse(PreferenceSync.isRemoteKey("pref_key_systemui_restart_time"));
+        assertFalse(PreferenceSync.isFeatureKey(null));
+        assertFalse(PreferenceSync.isRemoteKey(null));
+
+        assertEquals(Set.of(key), PreferenceSync.differences(Map.of(key, true), Map.of()));
+        assertEquals(Set.of(key), PreferenceSync.differences(Map.of(key, false), Map.of(key, true)));
+
+        var remote = new FakeRemote();
+        var pending = new HashSet<String>();
+        var local = new AtomicReference<Map<String, ?>>(Map.of(key, true, SCREENSHOT, true));
+        assertTrue(PreferenceSync.reconcileOnce(local::get, remote::open, pending));
+        assertEquals(Boolean.TRUE, remote.saved.get(key));
+        assertEquals(Boolean.TRUE, remote.saved.get(SCREENSHOT));
+
+        local.set(Map.of(key, false, SCREENSHOT, true));
+        assertTrue(PreferenceSync.reconcileOnce(local::get, remote::open, pending));
+        assertEquals(Boolean.FALSE, remote.saved.get(key));
+    }
+
+    @Test
     public void inputMethodReadDoesNotSwallowErrors() {
         assertThrows(AssertionError.class, () -> PreferenceSync.resolveIme(() -> {
             throw new AssertionError("must propagate");

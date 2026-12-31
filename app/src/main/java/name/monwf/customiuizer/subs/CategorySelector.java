@@ -5,11 +5,15 @@ import android.os.Bundle;
 import androidx.preference.Preference;
 import androidx.preference.PreferenceScreen;
 
+import java.util.HashMap;
+import java.util.Map;
+
 import name.monwf.customiuizer.MainFragment;
 import name.monwf.customiuizer.R;
 import name.monwf.customiuizer.SubFragment;
 import name.monwf.customiuizer.prefs.PreferenceEx;
 import name.monwf.customiuizer.utils.AppHelper;
+import name.monwf.customiuizer.utils.Helpers;
 
 public class CategorySelector extends SubFragment {
 
@@ -61,6 +65,45 @@ public class CategorySelector extends SubFragment {
 					return true;
 				}
 			});
+		}
+	}
+
+	@Override
+	protected void applyCatalogVisibility(boolean experimental) {
+		PreferenceScreen screen = findPreference("pref_key_cat");
+		if (screen == null) return;
+		ensureInitialVisibilityCaptured(screen);
+		boolean expChanged = recordCatalogExperimentalState(experimental);
+		int targetXml = targetXmlForCategory();
+		boolean changed = false;
+		Map<Integer, Boolean> subpageCache = new HashMap<>();
+		for (int i = 0; i < screen.getPreferenceCount(); i++) {
+			Preference pref = screen.getPreference(i);
+			if (!(pref instanceof PreferenceEx)) continue;
+			String key = pref.getKey();
+			boolean targetVisible = key != null
+					&& !isInitiallyHidden(key)
+					&& targetXml != 0
+					&& Helpers.hasVisibleItemInXml(getValidContext(), targetXml, key, experimental, subpageCache);
+			if (pref.isVisible() != targetVisible) {
+				pref.setVisible(targetVisible);
+				changed = true;
+			}
+		}
+		notifyCatalogChanged(expChanged, changed);
+	}
+
+	private int targetXmlForCategory() {
+		if (cat == null) return 0;
+		switch (cat) {
+			case "pref_key_system":
+				return R.xml.prefs_system;
+			case "pref_key_launcher":
+				return R.xml.prefs_launcher;
+			case "pref_key_controls":
+				return R.xml.prefs_controls;
+			default:
+				return 0;
 		}
 	}
 

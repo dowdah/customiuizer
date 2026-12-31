@@ -179,14 +179,7 @@ public final class ScopeAudit {
      * keep absent keys inactive, so only callers reading the real preference store use this.
      */
     public static Map<String, Object> effectivePreferences(Map<String, ?> stored) {
-        Map<String, Object> values = new LinkedHashMap<>();
-        if (stored != null) {
-            for (Map.Entry<String, ?> entry : stored.entrySet()) {
-                if (entry.getKey() != null && entry.getValue() != null) {
-                    values.put(entry.getKey(), entry.getValue());
-                }
-            }
-        }
+        Map<String, Object> values = FeatureCatalog.filterHostPrefs(stored);
         values.putIfAbsent(SETTINGS_ICON_POSITION, "1");
         return Collections.unmodifiableMap(values);
     }

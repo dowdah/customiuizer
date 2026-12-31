@@ -45,11 +45,17 @@ public final class PreferenceBackup {
     private PreferenceBackup() {
     }
 
+    static boolean isExportableKey(String key) {
+        return key != null
+                && PreferenceSync.isFeatureKey(key)
+                && !PreferenceSync.LIMITED_BACK_TAP_SCOPE.equals(key)
+                && !FeatureCatalog.SHOW_UNVERIFIED_KEY.equals(key);
+    }
+
     public static void write(OutputStream output, Map<String, ?> source) throws IOException, JSONException {
         JSONObject preferences = new JSONObject();
         for (var entry : new TreeMap<>(source).entrySet()) {
-            if (!PreferenceSync.isFeatureKey(entry.getKey())
-                    || PreferenceSync.LIMITED_BACK_TAP_SCOPE.equals(entry.getKey())) continue;
+            if (!isExportableKey(entry.getKey())) continue;
             Object value = entry.getValue();
             String type;
             if (value instanceof Boolean) type = "boolean";
@@ -135,7 +141,7 @@ public final class PreferenceBackup {
                 while (xml.next() != XmlPullParser.END_DOCUMENT) {
                     if (xml.getEventType() != XmlPullParser.START_TAG) continue;
                     String key = xml.getAttributeValue(ANDROID, "key");
-                    if (key == null || !PreferenceSync.isFeatureKey(key)) continue;
+                    if (!isExportableKey(key)) continue;
                     String tag = xml.getName();
                     if (tag.endsWith("CheckBoxPreferenceEx") || tag.endsWith("SwitchPreferenceCompat")) {
                         schema.put(key, "boolean");

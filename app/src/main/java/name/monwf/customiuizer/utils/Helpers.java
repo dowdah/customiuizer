@@ -61,8 +61,11 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import miui.util.HapticFeedbackUtil;
@@ -88,6 +91,9 @@ public class Helpers {
     public static ArrayList<AppData> openWithAppsList = null;
     public static ArrayList<AppData> launchableAppsList = null;
     public static ArrayList<ModData> allModsList = new ArrayList<ModData>();
+    private static volatile boolean lastModsExperimental = false;
+    private static volatile boolean modsInitialized = false;
+    public static final Map<String, Integer> SUBPAGE_XML_BY_KEY = createSubpageXmlMap();
     public static final int markColor = Color.rgb(205, 73, 97);
     public static final int markColorVibrant = Color.rgb(255, 0, 0);
     public static final int REQUEST_PERMISSIONS_WIFI = 3;
@@ -621,7 +627,132 @@ public class Helpers {
         }
     }
 
-    private static void parsePrefXml(Context context, int xmlResId) {
+    private static Map<String, Integer> createSubpageXmlMap() {
+        Map<String, Integer> map = new LinkedHashMap<>();
+        map.put("pref_key_system_autobrightness_cat", R.xml.prefs_system_autobrightness);
+        map.put("pref_key_system_visualizer_cat", R.xml.prefs_system_visualizer);
+        map.put("pref_key_system_detailednetspeed_cat", R.xml.prefs_system_detailednetspeed);
+        map.put("pref_key_system_statusbar_batterytempandcurrent_cat", R.xml.prefs_system_statusbar_batterytempandcurrent);
+        map.put("prefs_system_statusbar_showdevicetemperature_cat", R.xml.prefs_system_statusbar_showdevicetemperature);
+        map.put("pref_key_system_statusbar_batterystyle_cat", R.xml.prefs_system_statusbar_batterystyle);
+        map.put("pref_key_system_statusbar_mobile_signal_cat", R.xml.prefs_system_statusbar_mobilesignal);
+        map.put("pref_key_system_statusbaricons_cat", R.xml.prefs_system_hideicons);
+        map.put("pref_key_system_statusbaricons_atright_cat", R.xml.prefs_system_statusbar_righticons);
+        map.put("pref_key_system_statusbar_clocktweak_cat", R.xml.prefs_system_statusbar_clock);
+        map.put("pref_key_system_batteryindicator_cat", R.xml.prefs_system_batteryindicator);
+        map.put("pref_key_system_statusbarcontrols_cat", R.xml.prefs_system_statusbarcontrols);
+        map.put("pref_key_system_cc_clocktweak_cat", R.xml.prefs_system_controlcenter_clock);
+        map.put("pref_key_system_cc_tile_style_cat", R.xml.prefs_system_controlcenter_themestyle);
+        map.put("pref_key_system_noscreenlock_cat", R.xml.prefs_system_noscreenlock);
+        map.put("pref_key_system_lockscreenshortcuts_cat", R.xml.prefs_system_lockscreenshortcuts);
+        map.put("pref_key_system_albumartonlock_cat", R.xml.prefs_system_albumartonlock);
+        map.put("pref_key_system_charginginfo_cat", R.xml.prefs_system_charginginfo);
+        map.put("pref_key_system_lsalarm_cat", R.xml.prefs_system_alarmonlock);
+        map.put("pref_key_system_secureqs_cat", R.xml.prefs_system_secureqs);
+        map.put("pref_key_system_screenshot_cat", R.xml.prefs_system_screenshot);
+        map.put("pref_key_various_calluibright_cat", R.xml.prefs_various_calluibright);
+        map.put("pref_key_various_hiddenfeatures_cat", R.xml.prefs_various_hiddenfeatures);
+        return java.util.Collections.unmodifiableMap(map);
+    }
+
+    public static boolean isExperimentalFromContext(Context context) {
+        if (AppHelper.appPrefs != null) {
+            return FeatureCatalog.isExperimentalEnabled(AppHelper.appPrefs.getAll());
+        }
+        if (context != null) {
+            return FeatureCatalog.isExperimentalEnabled(AppHelper.getSharedPrefs(context, false).getAll());
+        }
+        return false;
+    }
+
+    public static boolean isLastModsExperimental() {
+        return lastModsExperimental;
+    }
+
+    public static boolean hasVisibleItemInXml(Context context, int xmlResId, String categoryKeyFilter, boolean experimental) {
+        return hasVisibleItemInXml(context, xmlResId, categoryKeyFilter, experimental, new HashMap<>());
+    }
+
+    public static boolean hasVisibleItemInXml(Context context, int xmlResId, String categoryKeyFilter,
+                                              boolean experimental, Map<Integer, Boolean> subpageCache) {
+        return hasVisibleItemInXml(context, xmlResId, categoryKeyFilter, experimental, subpageCache, new HashSet<>());
+    }
+
+    private static boolean hasVisibleItemInXml(Context context, int xmlResId, String categoryKeyFilter,
+                                               boolean experimental, Map<Integer, Boolean> subpageCache,
+                                               Set<Integer> visited) {
+        if (context == null || xmlResId == 0) return false;
+        if (categoryKeyFilter == null && subpageCache != null) {
+            Boolean cached = subpageCache.get(xmlResId);
+            if (cached != null) return cached;
+        }
+        if (!visited.add(xmlResId)) return false;
+
+        boolean found = false;
+        String prefCatExName = PreferenceCategoryEx.class.getCanonicalName();
+        try (XmlResourceParser xml = context.getResources().getXml(xmlResId)) {
+            int eventType = xml.getEventType();
+            int depth = 0;
+            int categoryDepth = -1;
+            while (eventType != XmlPullParser.END_DOCUMENT) {
+                if (eventType == XmlPullParser.START_TAG) {
+                    depth++;
+                    String tagName = xml.getName();
+                    if (PreferenceScreen.class.getSimpleName().equals(tagName)) {
+                        eventType = xml.next();
+                        continue;
+                    }
+                    if (prefCatExName != null && prefCatExName.equals(tagName)) {
+                        if (categoryKeyFilter != null && categoryDepth < 0) {
+                            String catKey = xml.getAttributeValue(ANDROID_NS, "key");
+                            if (categoryKeyFilter.equals(catKey)) {
+                                categoryDepth = depth;
+                            }
+                        }
+                        eventType = xml.next();
+                        continue;
+                    }
+                    boolean inScope = categoryKeyFilter == null || (categoryDepth > 0 && depth > categoryDepth);
+                    if (inScope) {
+                        boolean xmlVisible = xml.getAttributeBooleanValue(MIUIZER_NS, "isPreferenceVisible", true);
+                        if (xmlVisible) {
+                            String key = xml.getAttributeValue(ANDROID_NS, "key");
+                            if (key != null) {
+                                Integer subXml = SUBPAGE_XML_BY_KEY.get(key);
+                                if (subXml != null) {
+                                    if (hasVisibleItemInXml(context, subXml, null, experimental, subpageCache, visited)) {
+                                        found = true;
+                                        break;
+                                    }
+                                } else if (FeatureCatalog.isVisible(key, experimental)) {
+                                    found = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                } else if (eventType == XmlPullParser.END_TAG) {
+                    if (categoryDepth > 0 && depth == categoryDepth) {
+                        break;
+                    }
+                    depth--;
+                }
+                eventType = xml.next();
+            }
+        } catch (Throwable t) {
+            t.printStackTrace();
+        } finally {
+            visited.remove(xmlResId);
+        }
+
+        if (categoryKeyFilter == null && subpageCache != null) {
+            subpageCache.put(xmlResId, found);
+        }
+        return found;
+    }
+
+    private static void parsePrefXml(Context context, int xmlResId, boolean experimental,
+                                     ArrayList<ModData> target, Map<Integer, Boolean> subpageCache) {
         Resources res = context.getResources();
         String lastPrefSub = null;
         String lastPrefSubTitle = null;
@@ -666,18 +797,31 @@ public class Helpers {
                         continue;
                     }
 
+                    boolean xmlVisible = xml.getAttributeBooleanValue(MIUIZER_NS, "isPreferenceVisible", true);
                     boolean isChild = xml.getAttributeBooleanValue(MIUIZER_NS, "child", false);
-                    if (!isChild) {
-                        ModData modData = new ModData();
-                        modData.title = getModTitle(res, xml.getAttributeValue(ANDROID_NS, "title"));
-                        if (modData.title != null) {
-                            modData.breadcrumbs = res.getString(catResId) + (lastPrefSubTitle == null ? "" : ("/" + lastPrefSubTitle + (lastPrefSubSubTitle == null ? "" : "/" + lastPrefSubSubTitle)));
-                            modData.key = xml.getAttributeValue(ANDROID_NS, "key");
-                            modData.cat = catPrefKey;
-                            modData.sub = lastPrefSub;
-                            modData.order = order;
-                            allModsList.add(modData);
-                            //Log.e("miuizer", modData.key + " = " + modData.order);
+                    if (xmlVisible && !isChild) {
+                        String key = xml.getAttributeValue(ANDROID_NS, "key");
+                        boolean visible = true;
+                        if (key != null) {
+                            Integer subXml = SUBPAGE_XML_BY_KEY.get(key);
+                            if (subXml != null) {
+                                visible = hasVisibleItemInXml(context, subXml, null, experimental, subpageCache);
+                            } else {
+                                visible = FeatureCatalog.isVisible(key, experimental);
+                            }
+                        }
+                        if (visible) {
+                            ModData modData = new ModData();
+                            modData.title = getModTitle(res, xml.getAttributeValue(ANDROID_NS, "title"));
+                            if (modData.title != null) {
+                                modData.breadcrumbs = res.getString(catResId) + (lastPrefSubTitle == null ? "" : ("/" + lastPrefSubTitle + (lastPrefSubSubTitle == null ? "" : "/" + lastPrefSubSubTitle)));
+                                modData.key = key;
+                                modData.cat = catPrefKey;
+                                modData.sub = lastPrefSub;
+                                modData.order = order;
+                                target.add(modData);
+                                //Log.e("miuizer", modData.key + " = " + modData.order);
+                            }
                         }
                     }
                     order++;
@@ -692,13 +836,21 @@ public class Helpers {
     }
 
     public static void getAllMods(Context context, boolean force) {
-        if (force) allModsList.clear();
-        else if (allModsList.size() > 0) return;
-        parsePrefXml(context, R.xml.prefs_system);
-        parsePrefXml(context, R.xml.prefs_launcher);
-        parsePrefXml(context, R.xml.prefs_controls);
-        parsePrefXml(context, R.xml.prefs_various);
-        parsePrefXml(context, R.xml.prefs_eufixer);
+        getAllMods(context, force, isExperimentalFromContext(context));
+    }
+
+    public static synchronized void getAllMods(Context context, boolean force, boolean experimental) {
+        if (!force && modsInitialized && lastModsExperimental == experimental && !allModsList.isEmpty()) return;
+        ArrayList<ModData> fresh = new ArrayList<>();
+        Map<Integer, Boolean> subpageCache = new HashMap<>();
+        parsePrefXml(context, R.xml.prefs_system, experimental, fresh, subpageCache);
+        parsePrefXml(context, R.xml.prefs_launcher, experimental, fresh, subpageCache);
+        parsePrefXml(context, R.xml.prefs_controls, experimental, fresh, subpageCache);
+        parsePrefXml(context, R.xml.prefs_various, experimental, fresh, subpageCache);
+        parsePrefXml(context, R.xml.prefs_eufixer, experimental, fresh, subpageCache);
+        allModsList = fresh;
+        lastModsExperimental = experimental;
+        modsInitialized = true;
     }
 
     public static void performLightVibration(Context context) {

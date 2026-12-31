@@ -483,4 +483,34 @@ public final class ScopeAuditTest {
         assertEquals(Map.of(SYSTEMUI, Set.of("pref_key_system_batteryindicator")), ScopeAudit.targets(Map.of(
                 "pref_key_system_batteryindicator_charging_animation", true, "pref_key_system_batteryindicator", true), null));
     }
+
+    @Test
+    public void effectivePreferencesFilterUnverifiedAndPermanentlyDisabledKeys() {
+        Map<String, Object> stored = new HashMap<>();
+        stored.put("pref_key_various_hide_report_ondetails", true);
+        stored.put("pref_key_various_appdetails", true);
+        stored.put("pref_key_system_cc_switch_qsandnotification", true);
+        stored.put("pref_key_launcher_unlockgrids", true);
+        stored.put("pref_key_system_hidestatusbar_whenscreenrecord", true);
+
+        Map<String, Object> defaultEffective = ScopeAudit.effectivePreferences(stored);
+        assertFalse(defaultEffective.containsKey("pref_key_various_hide_report_ondetails"));
+        assertTrue(defaultEffective.containsKey("pref_key_various_appdetails"));
+        assertFalse(defaultEffective.containsKey("pref_key_system_cc_switch_qsandnotification"));
+        assertFalse(defaultEffective.containsKey("pref_key_launcher_unlockgrids"));
+        assertFalse(defaultEffective.containsKey("pref_key_system_hidestatusbar_whenscreenrecord"));
+        assertEquals("1", defaultEffective.get("pref_key_miuizer_settingsiconpos"));
+        assertEquals(Set.of("pref_key_various_appdetails"),
+                ScopeAudit.check(defaultEffective, Set.of(), null).get(SECURITY));
+        assertTrue(stored.containsKey("pref_key_various_hide_report_ondetails"));
+
+        stored.put(FeatureCatalog.SHOW_UNVERIFIED_KEY, true);
+        Map<String, Object> experimentalEffective = ScopeAudit.effectivePreferences(stored);
+        assertTrue(experimentalEffective.containsKey("pref_key_various_hide_report_ondetails"));
+        assertFalse(experimentalEffective.containsKey("pref_key_system_cc_switch_qsandnotification"));
+        assertFalse(experimentalEffective.containsKey("pref_key_launcher_unlockgrids"));
+        assertFalse(experimentalEffective.containsKey("pref_key_system_hidestatusbar_whenscreenrecord"));
+        assertEquals(Set.of("pref_key_various_appdetails", "pref_key_various_hide_report_ondetails"),
+                ScopeAudit.check(experimentalEffective, Set.of(), null).get(SECURITY));
+    }
 }
