@@ -1,5 +1,59 @@
 # 小米 13 Pro 的 Android 16 兼容性
 
+## 2026-12-31 候选 12 选单收敛与热点安全验收
+
+本轮在候选 11 之上引入纯 Java 三层目录（`FeatureCatalog`）并完成菜单收敛、宿主门控、`ScopeAudit` 过滤、远程同步与备份隔离。因受测机仍处于热点共享状态（`wlan2 - TetheredState`），本轮未执行整机重启、未重启 `com.android.systemui`、未切换任何网络开关，仅完成边界键非破坏性核验与同签应用 UI 验收。
+
+### 构建与归档（候选 12）
+
+- **发行包（R8 + V2 签名）**：`Pengeek-0.2.0-butian.2.apk`，SHA-256 `79afbe4e39c00214a80571995aee4a7f1a50feb2500aeed06363f6dba2085a7d`（3,025,004 B）；Debug 包 SHA-256 `8fcb17d9a86ca0281a841dc61473c5549385ec7480f137898aea16b76e94dd5d`。
+- **签名证书**：APK Signature Scheme v2 验证通过，证书 SHA-256 `687c862b7157c1c6acfbe47957a988a07a625a9ae632c3f82a31663a05123e97`。
+- **单元测试**：离线 `:app:testDebugUnitTest :app:assembleDebug :app:assembleRelease`（含 `lintVitalRelease`）全绿，45 个测试套、**214/214** 通过，0 失败/错误/跳过。
+- **归档目录**：本地运行目录 `out/v2/build/candidate12/`（含 `module.apk`、`debug.apk`、`mapping.txt`、`hash`、`signature`、`validation.log`、`status`、`HEAD`、`worktree.patch`、`testDebugUnitTest/`、`post-verify.json`）。
+
+### Stage 1 边界键核验（非破坏性，不含敏感信息）
+
+| 设置键 | 结论 | 核验摘要与保留限制 |
+|---|---|---|
+| `pref_key_system_statusbar_enable_weather_param`（`tq`） | **PASS（纳入 `VERIFIED_KEYS`）** | `com.miui.weather2` `17.0.3.27` 的 `WeatherProvider` 已导出（`directBootAware=true`、无 `readPermission`）；`Z1/R0.i0` 显式拒绝空调用方与 `com.android.shell`（`su`/`adb shell` 返回 `No result found.` 属设计行为），而 `com.android.systemui` 在 `Z1/R0.g` 白名单且满足 `FLAG_SYSTEM`。`actualWeatherData/*` 对应 `weather.db` 的 `weather` 表（16 行，采样 5 行 `description`/`temperature` 均非空），LSPosed `modules_*.log` 零错误。**保留限制**：因 `before-prefs.xml` 中 `system_statusbar_clock_customformat` 为空且 `system_cc_clock_customformat` 缺失，未做实时 `tq` 文案渲染实测；上游存在静默异常捕获及非中文描述未转义 ASCII 格式字符的细节。 |
+| `pref_key_system_wifipassword` | **PASS（纳入 `VERIFIED_KEYS`）** | 与 `/system_ext/priv-app/Settings/Settings.apk` DEX 静态核对全部目标类/方法/字段签名完全匹配（`SavedAccessPointPreference.onBindViewHolder`/`mView`/`btn_delete`、`MiuiSavedAccessPointsWifiSettings.showDeleteDialog`/`mWifiManager`、`WifiEntry.canShare`/`getWifiConfiguration`、`WifiDppUtils.getPresharedKey`/`removeFirstAndLastDoubleQuotes`、`miuix.appcompat.app.AlertDialog$Builder` 与 `AlertDialog.onCreate`/`getMessageView`）。实机在 `MiuiSavedAccessPointsWifiSettings` 观察到 11 个 `btn_delete` 文案均替换为「查看」，点击后弹出透明 `SubSettings` 对话框，单次返回干净关闭，零崩溃、零 Hook 错误（全程未记录任何 SSID、密码或截图）。**保留限制**：miuix 对话框打开时 `uiautomator dump --compressed` 无法取得 idle 状态，`dialog_title`、密码行渲染及可选中复制属性仅经字节码静态确认，待手动点按抽检。 |
+
+### Stage 4A 热点安全应用 UI 验收（`bac6bbc2`）
+
+- **默认关闭模式（`pref_key_miuizer_show_unverified=false`）**：覆盖安装后显示「设置已同步，重载受影响的进程后生效」。首页 `作用域检查` 收敛为「手机管家（3 项）、应用包安装器（1 项）」（不再误报已暂停的 `various_hide_report_ondetails`）；「米客设置 → 显示未验证上游项」默认关闭并显示「当前有 1 项未验证旧配置已暂停生效，原值已保留」。「控制」隐藏 `背部轻敲`/`指纹键`/`电源键`/`音量键`；「系统」隐藏 `应用锁`/`振动`/`Toast`（保留「通知中心」因内含已验证子页「时钟设置」）；「控制中心」隐藏 `5G开关`/`时间悬浮窗开关`/`刷新频率开关`/`长按磁贴时以小窗打开`/`对调控制中心与通知中心`；「浮动窗口与分屏」隐藏 `7.4 记住普通小窗位置` 并展示 `7.3`/`7.5` 更新摘要；「启动器 → 其他/应用标题」隐藏全部 `5.1` Dock 项与「解锁桌面布局」；「杂项」隐藏「隐藏应用信息页面的举报按钮」。搜索 `Dock`/`5G` 返回 0 条，搜索 `Wi-Fi` 仅返回已验证的「查看已保存 Wi-Fi 密码」。
+- **实验开启模式（`pref_key_miuizer_show_unverified=true`）**：摘要立即切换为实验提示文案，`作用域检查` 实时变为「手机管家（4 项）」（计入「隐藏应用信息页面的举报按钮」）；`pref_key_miuizer_show_unverified=true` 写入本地并触发同步；隐藏分类与条目恢复并带 `[实验]` 标记（当前规格下 `CategorySelector` 标题亦同步带 `[实验]`）；永久禁用项「对调控制中心与通知中心」仍保持隐藏；搜索 `Dock`/`5G` 返回 `[实验]` 结果。
+- **恢复与基线核对**：切回关闭并按字节还原 `before-prefs.xml`（`8c51ab27...`），重开首页确认「设置已同步」、「手机管家（3 项）、应用包安装器（1 项）」、暂停计数 `1` 及桌面焦点。`MainActivity` 启动时持久化默认项 `<boolean name="pref_key_miuizer_show_unverified" value="false" />`（同步后 232 键，`99a73fb1...`；`removed_keys=[]`、`changed_keys=[]`，原 231 键全部完好）。全程热点在线（`wlan2 - TetheredState`），`system_server`（`3032`）、`com.android.systemui`（`6815`）、`com.miui.home`（`5708`）、`lspd`（`4169`）PID 未变，18 项系统设置与 250/4/5 桌面布局（`1f3243bc...`）较安装前零漂移。注：较 2026-12-29 基线存在两项安装前既有差异（`system:screen_brightness` 为 `94` vs `124`；`launcher4x7.db` 摘要为 `1f3243bc...` vs `bfa4a442...`，仍为 250 行/4 屏/5 Dock）。
+
+### 轻量单功能毕业 SOP
+
+1. **ROM 入口核对**：静态/DEX/资源与调用方权限确认目标类、方法、字段及资源 ID 存在且语义匹配。
+2. **单测与同签构建**：补充纯 Java 单元测试，离线通过 `:app:testDebugUnitTest :app:assembleDebug :app:assembleRelease` 并核验 V2 签名。
+3. **实机对照验收**：同签包上执行 OFF → ON → 恢复基线对照，确认主路径生效、无副作用且数据可逆。
+4. **登记白名单**：将精确 XML 键（含派生子键）加入 `FeatureCatalog.VERIFIED_KEYS`。
+5. **更新文档**：同步更新 `docs/feature-matrix.md` 与 `docs/nuwa-compatibility.md`，记录证据与保留限制。
+
+### Pending Post-Hotspot Phase B 清单（2026-12-31 已执行）
+
+- [x] 热点断开后执行单次干净整机重启（`sys.boot_completed=1`，新 PID：`system_server=3020`、`com.android.systemui=6797`、`com.miui.home=5667`、`lspd=4144`），`butian_host.py` 退出码 `0`（`mapped=true`、`plugin=true`、`safe_mode_signal=false`、`crash_warning=false`、`tethered=false`、`unlocked=true`、`ui_blockers=[]`）。
+- [x] 验证宿主侧门控生效：重启前注入 6 项未验证哨兵键（`7.4`/`4.5`×3/`4.3c`/`6.3`）并保持 `pref_key_miuizer_show_unverified=false`（暂停计数确为 `7`）。重启后 12 项未验证/哨兵标记在 LSPosed 模块日志中全部为 `0`，`sysui_qs_tiles` 无 5G/FPS/时间磁贴，`butian_window_history.xml` 无 QA 全局历史条目；已验证 Hook（`PowerShortcutHook`、`AutoBrightness` `brightness hook=true caller=true`、`OpenAppInFreeFormHook` `window request hook=true`、`ControlCenterPlugin`、步数组件、通知重要性、移动信号、EuFixer-Weather/Assistant/XMSF/Settings）全部正常加载，崩溃缓冲区为 `CLEAN`。
+- [x] 在候选 12 同包上执行聚焦宿主回归：
+  - **`tq` 实时渲染（PASS）**：状态栏实测渲染 `14:26:45 小雨 8°C`（非字面 `tq`）；宽格式下尾部温度在灵动岛旁略有裁切，属宽度布局限制。
+  - **`2.1` 亮度滑条百分比（PASS）**：控制中心滑条拖动中显示 `90%`。
+  - **`4.3a` 磁贴轻触振动（PASS）**：点按自动旋转磁贴记录 `com.android.systemui` `effectId=0`、`CLICK`、`intensity=0.625`、`duration=73ms`。
+  - **控制中心步数（PASS）**：实测从授权小米健康小组件读取并显示 `1421 步`。
+  - **`6.1` 自动亮度上下限（PASS）**：`manual_init=0.18304817` → `off=0.081417836@47.1lx` → `max10=0.0060565737@71.2lx` → `min75=0.3288096@91.4lx` → `manual_preserved=0.18304817`，日志确认 `brightness bound applied before ROM limits`，随后恢复 `bri=94`/`bmode=0`/`adj=0.0`。
+  - **`7.3`/`7.5`（部分复测）**：确认 `window request hook=true`、普通启动 `B` 为 `fullscreen`、无 `7.4` 历史写入，QA 包已卸载；本轮 `A->B` 热分享点击因 `trace_A_pts=[]` 未完成，`7.5` 最近任务菜单未重跑（相关代码较候选 11 未改动，仍沿用候选 11 `split.log`/`visibility.log` 证据）。
+- [ ] `system_wifipassword` 对话框目视抽检（Phase B 打开 `MiuiSavedAccessPointsWifiSettings` 零错误/零崩溃，但因秒钟刷新导致 `uiautomator dump --compressed` 超时未能抓到对话框 DOM；需用户手动点按一次「查看」目视确认标题与密码可选中性，不留存任何敏感信息）。
+- [ ] 用户审阅后决定是否合入 `customiuizer`。
+
+Phase B 收尾核对：按字节还原 `before-prefs.xml`（`8c51ab27...`）后重开首页，确认「设置已同步」、「手机管家（3 项）、应用包安装器（1 项）」、暂停计数 `1` 及桌面焦点；`MainActivity` 持久化默认项 `pref_key_miuizer_show_unverified=false`（`99a73fb1...`，232 键，`removed=[]`/`changed=[]`，原 231 键完好）；`qa.butian.*` 全部卸载；18/18 系统设置与重启前完全一致；桌面布局保持 250 行/4 屏/5 Dock（唯一 `_id` 变化 `2058→2070` 位于同一格 `(screen=2, cellX=1, cellY=6)`，对应无关应用 `com.tencent.wework` 更新）；`butian_host.py` 复核退出码 `0` 且重启后 PID 全程未变。证据位于 `out/v2/build/candidate12/phase-b-evidence/`。
+
+## 2026-12-29 补天 V2 测试进展
+
+[验收矩阵](butian-v2-validation.md)按候选分别列出 28 项任务与 74 个子项。候选 9 已测得桌面水平边距、末页回首页和可视化连续十轮释放。首页反向手势仍进入负一屏。候选 5 的自动亮度限幅和显式分享小窗曾实测失败。候选 10 调整了自动亮度路径、分享任务与分屏菜单，候选 11 修正了断连时迟到的作用域结果。两个候选都已独立复现，仍需实机验证。
+
+本次实机在连续重载后进入 LSPosed 安全模式，当前 SystemUI 缺少补天模块映射与插件连接。通知复测受阻。手机安装包、框架启动版本与本地最新构建不同，不能合并计入最终同包回归。未批准任何 ROM 例外。
+
 受测机为小米 13 Pro（`nuwa`），运行 Xiaomi.eu OS3.0.312.0.WMBCNXM、Android 16、SystemUI 16.03.251211.r 和 LSPosed 2.2.1（框架报告 API 102，模块使用 API 101）。早期对照使用原版米客 26.08.08-test，国行同版 SystemUI 用于静态对照。历史国行安装版本无法确定。
 
 GitHub 已发布版本为 [`v0.1.22-nuwa`](https://github.com/dowdah/customiuizer/releases/tag/v0.1.22-nuwa)（`versionCode 23`），提供[实机验收用签名 APK](https://github.com/dowdah/customiuizer/releases/download/v0.1.22-nuwa/Pengeek-0.1.22-nuwa.apk)。
@@ -119,3 +173,13 @@ GitHub 已发布版本为 [`v0.1.22-nuwa`](https://github.com/dowdah/customiuize
 | 任务/键 | 版本与 SHA-256 | 作用域和重载 | A/B/恢复 | 证据编号 | 结果 | 下一步 |
 |---|---|---|---|---|---|---|
 | 1.2 · `ScopeHint` 首页缺失摘要与设置行目标提示：按包分组列缺失功能名；设置行列出所需应用与「重新启动目标应用」/「需重启系统」；`PreferenceSync.ScopeState` 复用同一工作线程读到的有效偏好、IME 与 unresolved | 基线 `0d43c96` 的本地提交；未安装、未上机，无 APK SHA-256 | 只读复用 `ScopeAudit.packagesFor` / `unresolved` 与 `PreferenceSync.refreshScope()`；主线程只观察 `scopeState()`，不调用 `getScope()`；首页 onResume、服务重绑、设置变更刷新并丢弃更旧代次，切回时先显示检查中不沿用旧结果；已关闭项说明仍来自注册表；提示仅改视图摘要不写偏好、不进备份，点击无动作 | 未上机，未改变任何作用域、设置、进程或设备；无 ADB 操作 | 本地 `ScopeHintTest` 10/10、`PreferenceSyncTest` 12/12、`PreferenceBackupTest` 2/2、全量 77/77；debug 与 release(R8) 构建通过，见任务 1.2 报告 | 本地实现通过，待实机 | 实机核对从管理器返回、旋转、切换语言、关闭一项、恢复备份；确认数量去重、应用/系统提示不互相覆盖、点提示不改权限，并对照真实 LSPosed 作用域变化 |
+
+## 补天七批 · 第一批 1.1–1.2 实机对照（`7aaaea1`）
+
+受测机 `nuwa`（Android 16 / API 36，Xiaomi.eu OS3.0.312.0.WMBCNXM，SystemUI 16.03.251211.r）。A 为原已安装的版本 28；B 为同签名、同包名 `com.dowdah.micustomizer`、`versionCode 28` 的 `7aaaea1` 补丁构建，APK SHA-256 `f4a8001274f220b48b3d1bcb6733c90143909c55233c9bc5a2e079b1e72f5815`。本轮未改 LSPosed 作用域、未重启设备；只临时关闭再恢复一项设置做对照。截图证据位于本地 `.superpowers/sdd/2026-12-17-butian-upstream/device/`，不随仓库分发。
+
+| 任务/键 | 版本与 SHA-256 | 作用域和重载 | A/B/恢复 | 证据编号 | 结果 | 下一步 |
+|---|---|---|---|---|---|---|
+| 1.1 · 只读作用域快照（`getScope()`） | `7aaaea1`，见上；本行仅取实机证据 | 只读对照；未改作用域、未重启 | A 原 v28 首页无诊断；B 首页显示「缺少作用域：手机管家（4 项）、应用包安装器（1 项）」及两组功能名 | `home-original.png`、`home-7aaaea1.png` | 实机通过已列场景（`7aaaea1`）；服务断连/未知场景尚未实机复现 | 后续批次继续对照真实勾选；未知场景另行专测 |
+| 1.2 · 首页摘要与设置行提示 | 同上 | 只读提示；未改作用域、未重启 | A→B：首页 4+1；临时关闭「显示安装包信息」后首页仅剩「手机管家（4 项）」，恢复后回到「手机管家（4 项）、应用包安装器（1 项）」。设置行显示「所需作用域：系统框架；需重启系统」或「所需作用域：…；重新启动目标应用」，原有「显示安装中应用的相关信息」等行摘要与「靠近顶部」等动态值保留。对照后 231 条本地设置的值和类型全部恢复，XML 字节非完全相同 | `home-7aaaea1.png`、`home-installer-off.png`、`home-install-restored.png`、`misc-7aaaea1.png` | 实机通过已列场景（`7aaaea1`）；待补：从管理器返回、旋转、切换语言、恢复备份、点击提示不改权限 | 同签候选复核后补测余项 |
+| 1.2 后续 · `dee5888` 修复未解析输入法的行提示 | `dee5888a1d6a8bac89220f2022ab4eb402274986`；本地提交，未安装、无实机 SHA-256 | 本地代码，未上机 | 未实机复核该版 | 本地 `testDebugUnitTest` 报告（`app/build/test-results/testDebugUnitTest/`）：全量 78/78、零失败；`assembleRelease`（含 R8）成功，日志 `.superpowers/sdd/2026-12-17-butian-upstream/ime-green.log` | 本地单测与 R8 通过；实机待验证 | 安装同签候选后复核输入法相关行提示及 1.1/1.2 余项 |

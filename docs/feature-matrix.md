@@ -1,5 +1,17 @@
 # Android 16 功能测试矩阵
 
+七批适配的实测结论见 [V2 验收矩阵](butian-v2-validation.md)。下表保留设置入口清单和历史证据。两项新增开关均默认关闭。
+
+### 2026-12-31 三层选单目录与毕业流程
+
+当前构建（候选 12，SHA-256 `79afbe4e39c00214a80571995aee4a7f1a50feb2500aeed06363f6dba2085a7d`，214/214 单测通过，V2 证书 `687c862b…`）由纯 Java `FeatureCatalog.java` 统一驱动设置页可见性、`ScopeAudit` 过滤与 `MainModule` 宿主门控：
+
+- **已验证上架（Verified）**：默认可见、无 `[实验]` 标记、允许在宿主加载。
+- **隐藏待渐进适配（Unverified Legacy）**：默认隐藏并在 `MainModule` 宿主侧与 `ScopeAudit` 暂停，原配置值无损保留（`pengeek-settings-v1` 备份继续保留这些键）。开启「米客设置 → 显示未验证上游项」（`pref_key_miuizer_show_unverified`，默认关闭，远程同步但排除出备份）后可见并带 `[实验]` 标记。
+- **永久禁用（Permanently Disabled）**：`pref_key_system_cc_switch_qsandnotification`、`pref_key_launcher_unlockgrids`、`pref_key_system_hidestatusbar_whenscreenrecord`——即使开启实验模式仍隐藏且禁止在宿主加载（`pref_key_system_nopassword` 保持未验证并在加密设备上继续受限）。
+
+**轻量单功能毕业 SOP**：① ROM 入口核对 → ② 补充纯 Java 单测并通过离线 `:app:testDebugUnitTest :app:assembleDebug :app:assembleRelease` 同签构建 → ③ 实机 OFF/ON/恢复基线主路径对照 → ④ 将精确 XML 键（含派生子键）加入 `FeatureCatalog.VERIFIED_KEYS` → ⑤ 更新本文与 [实机报告](nuwa-compatibility.md)。详见 [候选 12 验收记录与 Phase B 清单](nuwa-compatibility.md#2026-12-31-候选-12-选单收敛与热点安全验收)。
+
 公开源码共登记 603 个设置入口，对应 577 个不同设置键，含子项和默认关闭项。
 组件名含斜杠的行需要在实测时记录具体进程。现装测试版、维护版的观测结果见 [实机报告](nuwa-compatibility.md)。
 
@@ -284,7 +296,7 @@
 | prefs_system | 解锁证书 | system_credentials | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 解锁证书 | 静态登记，待实机 |
 | prefs_system | 其他 | system_cat_other | — | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 其他 | 静态登记，待实机 |
 | prefs_system | 允许所有应用强制开启深色模式 | system_force_darken_allapps | — | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 允许所有应用强制开启深色模式 | 静态登记，待实机 |
-| prefs_system | 查看已保存Wi-Fi密码 | system_wifipassword | true | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 查看已保存Wi-Fi密码 | 静态登记，安全设置专项 |
+| prefs_system | 查看已保存Wi-Fi密码 | system_wifipassword | true | com.android.settings（MiuiSavedAccessPointsWifiSettings） | 打开已保存 Wi-Fi 列表确认按钮替换与弹窗打开 | 候选 12 Stage 1 PASS（纳入 `VERIFIED_KEYS`）：DEX 签名全匹配，实机 11 个 `btn_delete` 替换为「查看」并可打开/关闭透明弹窗，零崩溃零敏感记录；保留限制：dialog DOM/可选中性待人工抽检 |
 | prefs_system | 扩展电源菜单 | system_epm | false | SystemUI 电源菜单 | 打开电源菜单；核对选项文本，确认和取消分开验证 | 静态登记，待实机 |
 | prefs_system | 允许降级 | system_downgrade | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 允许降级 | 静态登记，安全设置专项 |
 | prefs_system | 禁用签名认证 | system_apksign | false | SystemUI / 系统框架 / 系统应用（按功能） | 切换本项，复现并比较 禁用签名认证 | 静态登记，待实机 |
@@ -475,7 +487,7 @@
 | prefs_system_statusbar_batterytempandcurrent | 左侧间距 | system_statusbar_batterytempandcurrent_leftmargin | 8 | SystemUI | 切换本项，复现并比较 左侧间距 | 静态登记，待实机 |
 | prefs_system_statusbar_batterytempandcurrent | 右侧间距 | system_statusbar_batterytempandcurrent_rightmargin | 8 | SystemUI | 切换本项，复现并比较 右侧间距 | 静态登记，待实机 |
 | prefs_system_statusbar_batterytempandcurrent | 上下偏移量 | system_statusbar_batterytempandcurrent_verticaloffset | 8 | SystemUI | 切换本项，复现并比较 上下偏移量 | 静态登记，待实机 |
-| prefs_system_statusbar_clock | 格式中使用tq显示天气信息 | system_statusbar_enable_weather_param | — | SystemUI | 切换本项，复现并比较 格式中使用tq显示天气信息 | 静态登记，待实机 |
+| prefs_system_statusbar_clock | 格式中使用tq显示天气信息 | system_statusbar_enable_weather_param | — | SystemUI + com.miui.weather2 | 启用自定义时钟格式含 `tq` 后核对状态栏/CC 时钟天气文本 | 候选 12 Phase B PASS：实测 `HH:mm:ss tq` 在状态栏渲染 `14:26:45 小雨 8°C`（非字面 `tq`），LSPosed 零错误；宽格式在灵动岛旁尾部温度略有裁切（宽度限制） |
 | prefs_system_statusbar_clock | 启用模块 | system_statusbar_clocktweak | false | SystemUI | 切换本项，复现并比较 启用模块 | 静态登记，待实机 |
 | prefs_system_statusbar_clock | 字体大小 | system_statusbar_clock_fontsize | 13 | SystemUI | 切换本项，复现并比较 字体大小 | 静态登记，待实机 |
 | prefs_system_statusbar_clock | 双行文本行间距倍数 | system_statusbar_clock_line_spacing_multiplier | 65 | SystemUI | 切换本项，复现并比较 双行文本行间距倍数 | 静态登记，待实机 |
@@ -591,7 +603,7 @@
 | prefs_various | 通话时屏幕亮度 | various_calluibright_cat | — | 系统框架 / 对应系统应用 | 切换本项，复现并比较 通话时屏幕亮度 | 静态登记，待实机 |
 | prefs_various | 全限制 | various_restrictapp | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 全限制 | 静态登记，安全设置专项 |
 | prefs_various | 应用状态控制 | various_disableapp | false | 系统框架 / 对应系统应用 | 切换本项，复现并比较 应用状态控制 | 静态登记，安全设置专项 |
-| prefs_various | 隐藏应用信息页面的举报按钮 | various_hide_report_ondetails | false | 手机管家应用管理 | 打开原生菜单有举报项的应用详情，对照开关 | 已修复旧菜单编号，当前 ROM 缺少原版显示举报项所需的应用商店入口 |
+| prefs_various | 隐藏应用信息页面的举报按钮 | various_hide_report_ondetails | false | 手机管家应用管理 | 打开原生菜单有举报项的应用详情，对照开关 | 隐藏待渐进适配（默认隐藏、宿主与 `ScopeAudit` 暂停，原值保留；基线 `before-prefs.xml` 计入暂停旧配置 1 项）；当前 ROM 缺少原版显示举报项所需的应用商店入口 |
 | prefs_various | 显示附加应用详情 | various_appdetails | false | 手机管家应用详情 | 从应用管理打开应用详情，核对版本代码与目标 SDK | 维护版临时作用域实测显示版本代码和目标 SDK |
 | prefs_various | 已安装应用的初始排列顺序 | various_appsort | 1 | 系统框架 / 对应系统应用 | 切换本项，复现并比较 已安装应用的初始排列顺序 | 静态登记，待实机 |
 | prefs_various | 竖屏时底部填充 | various_gboardpadding_port | 0 | 系统框架 / 对应系统应用 | 切换本项，复现并比较 竖屏时底部填充 | 静态登记，待实机 |
@@ -610,3 +622,5 @@
 | prefs_various_hiddenfeatures | 通知记录 | various_aospnotiflog | — | 系统框架 / 对应系统应用 | 切换本项，复现并比较 通知记录 | 静态登记，待实机 |
 | 作用域诊断（任务 1.1） | 已启用功能对照作用域 | ScopeAudit 注册表 | — | 按实际启用条件登记：通知/控制中心/电池/可视化→SystemUI；桌面/返回/最近→桌面；系统亮度/硬键/分享→系统框架；手机管家四项→手机管家；安装器附加信息→安装器；另按实际条件登记设置、桌面解锁壁纸、分屏、小窗、媒体播放器、光标输入法与动态应用名单；全量偏好快照按 MainModule 默认值 1 有效化 `miuizer_settingsiconpos`（>0 均需设置），`launcher_disable_log` 显式 true 需桌面；当前输入法由应用 Context 经 `Settings.Secure` 读取，Gboard 非当前输入法列入待核对 | 首页与设置页读取 LSPosed `getScope()` 后比较；断连、异常或 null 返回为未知（空包列表是已知空作用域）；`scope.list` 新增手机管家与安装器仅为推荐，不代表已授权；本地 `ScopeAuditTest` 21 项、`PreferenceSyncTest` 12 项通过 | 本地实现，待实机 |
 | 首页与设置页作用域提示（任务 1.2） | 缺失作用域分组与目标/重启提示 | ScopeHint + MainFragment + PreferenceFragmentBase | — | 首页按包分组显示缺失作用域及功能名称（如手机管家 4 项、应用包安装器 1 项）；断连显示「暂时无法读取作用域」，输入法待核对不显示为健康；设置行始终从 ScopeAudit 注册表列所需应用与「重新启动目标应用」或「需重启系统」，不从缺失集合反推；提示仅写入视图摘要，不持久化、不进备份，不自动授权或重启 | 本地 `ScopeHintTest` 10 项、`PreferenceSyncTest` 12 项、`PreferenceBackupTest` 2 项及全量测试通过（详见任务 1.2 报告）；实机旋转、切语言、返回、恢复备份待验证 | 本地实现，待实机 |
+| 作用域诊断 · 任务 1.1 实机追加（`7aaaea1`） | 只读首页缺失摘要 | ScopeAudit 注册表 | — | nuwa（Android 16 / API 36）：A 原安装 v28 首页无诊断；同签名 B 构建 `7aaaea1`（`0.2.0-butian.2`，`versionCode 28`，APK SHA-256 `f4a8001274f220b48b3d1bcb6733c90143909c55233c9bc5a2e079b1e72f5815`）首页显示「缺少作用域：手机管家（4 项）、应用包安装器（1 项）」及两组功能名 | 只读 `getScope()` 摘要；未改作用域、未重启。证据：`.superpowers/sdd/2026-12-17-butian-upstream/device/` 的 `home-original.png`、`home-7aaaea1.png` | 实机通过已列场景（`7aaaea1`）；服务断连/未知场景待实测；`dee5888` 未实机复核 |
+| 首页与设置页作用域提示 · 任务 1.2 实机追加（`7aaaea1`） | 设置行目标/重启提示与动态摘要保留 | ScopeHint + MainFragment + PreferenceFragmentBase | — | 设置行显示「所需作用域：系统框架；需重启系统」或「所需作用域：…；重新启动目标应用」；原有「显示安装中应用的相关信息」等行摘要与「靠近顶部」等动态值保留；首页为 4+1，临时关闭「显示安装包信息」后仅剩手机管家 4 项，恢复后回到 4+1 | 只读提示；未改作用域、未重启；对照后 231 条本地设置的值和类型全部恢复（XML 字节非完全相同）。`dee5888` 本地修复未解析输入法的行提示：全量单测 78/78、R8 构建成功，尚未实机复核 | 实机通过已列场景（`7aaaea1`）；从管理器返回、旋转、切换语言、恢复备份、点击提示不改权限及 `dee5888` 待实机 |
