@@ -4,10 +4,10 @@
 
 客制化你的HyperOS
 
-本维护分支面向小米 13 Pro（`nuwa`）的 Xiaomi.eu HyperOS 3 / Android 16，基于公开米客源码和 libxposed API 101 移植。独立包名为 `com.sheldon.pengeek.nuwa`。
+本维护分支面向小米 13 Pro（`nuwa`）的 Xiaomi.eu HyperOS 3 / Android 16，基于公开米客源码和 libxposed API 101 移植。独立包名为 `com.dowdah.micustomizer`。
 
-- 最新版本为 [`v0.1.22-nuwa`](https://github.com/dowdah/customiuizer/releases/tag/v0.1.22-nuwa)。
-- [下载实测签名 APK](https://github.com/dowdah/customiuizer/releases/download/v0.1.22-nuwa/Pengeek-0.1.22-nuwa.apk)
+- 最新版本为 [`v0.2.0-butian.3`](https://github.com/dowdah/customiuizer/releases/tag/v0.2.0-butian.3)。
+- [下载实测签名 APK](https://github.com/dowdah/customiuizer/releases/download/v0.2.0-butian.3/Pengeek-0.2.0-butian.3.apk)
 - [实机验证、构建与回退](docs/nuwa-compatibility.md)
 - [功能测试矩阵](docs/feature-matrix.md)
 

@@ -6,8 +6,8 @@ if (signingFile != null) {
     file(signingFile).withReader('UTF-8') { signingProperties.load(it) }
 }
 
-def lastVersion = 28
-def lastVersionName = "0.2.0-butian.2"
+def lastVersion = 29
+def lastVersionName = "0.2.0-butian.3"
 
 android {
     namespace "name.monwf.customiuizer"
