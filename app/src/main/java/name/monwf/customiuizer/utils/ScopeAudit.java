@@ -71,22 +71,35 @@ public final class ScopeAudit {
     }
 
     /**
-     * Single-writer generation gate used by PreferenceSync's worker. Observations are immutable
-     * snapshots; a result from an earlier binding is rejected after disconnect or rebind.
+     * Binding callbacks invalidate reads immediately, even while the worker waits on Binder.
+     * Compare the actual service objects by identity, never by package or equality.
      */
     public static final class Tracker {
         private long generation;
+        private Object service;
         private Snapshot current = Snapshot.unknown(0);
 
         public synchronized long bind() {
+            return bind(null);
+        }
+
+        public synchronized long bind(Object bound) {
+            service = bound;
             generation++;
             current = Snapshot.unknown(generation);
             return generation;
         }
 
         public synchronized void disconnect() {
+            service = null;
             generation++;
             current = Snapshot.unknown(generation);
+        }
+
+        public synchronized boolean disconnect(Object dead) {
+            if (dead == null || dead != service) return false;
+            disconnect();
+            return true;
         }
 
         public synchronized long generation() {
@@ -648,7 +661,8 @@ public final class ScopeAudit {
 
         // Battery, power menu and remaining SystemUI preferences in the same dispatch block.
         rules.add(flag("system_batteryindicator", SYSTEMUI));
-        rules.add(flag("system_batteryindicator_charging_animation", SYSTEMUI));
+        // The parent installs the single hook. A saved animation preference is only a row hint.
+        rules.add(rule("system_batteryindicator_charging_animation", p -> false, SYSTEMUI));
         rules.add(flag("system_visualizer", SYSTEMUI));
         rules.add(flag("system_charginginfo", SYSTEMUI));
         rules.add(flag("system_epm", SYSTEMUI));

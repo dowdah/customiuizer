@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">米客 Nuwa</string>
-    <string name="app_slogan" translatable="false">米客 - 客制化你的小米澎湃OS</string>
+    <string name="app_name" translatable="false">补天</string>
+    <string name="app_slogan" translatable="false">补天 - 客制化你的小米澎湃OS</string>
     <string name="app_about">关于</string>
     <string name="about_version">版本：%1$s</string>
     <string name="about_dev">作者：Mikanoshi &amp; MonwF</string>

@@ -22,4 +22,14 @@ public class SplitRouteTest {
         assertFalse(SplitRoute.offer(false, true, false));
         assertTrue(SplitRoute.offer(true, true, true));
     }
+
+    @Test
+    public void staleSmallWindowCallbackUsesOnlyLiveBindingAndFreshCapability() {
+        Object task = new Object();
+        assertTrue(SplitRoute.bound(true, task, task));
+        assertFalse(SplitRoute.bound(false, task, task));
+        assertFalse(SplitRoute.bound(true, task, new Object()));
+        assertFalse(SplitRoute.bound(true, null, null));
+        assertFalse(SplitRoute.bound(true, new String("same"), new String("same")));
+    }
 }

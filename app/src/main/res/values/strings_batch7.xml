@@ -3,5 +3,8 @@
     <string name="system_batteryindicator_charging_animation_title">Charging sweep animation</string>
     <string name="system_batteryindicator_charging_animation_summ">Animate a highlight only over the filled battery bar while charging</string>
     <string name="system_fw_remember_global_window_title">Remember ordinary floating window placement</string>
-    <string name="system_fw_remember_global_window_summ">Restore the last stable floating position per app, user and orientation for supported ordinary launches</string>
+    <string name="system_fw_remember_global_window_summ">Experimental. Only verified launcher icons and explicit shares are eligible. Notifications remain separate. Recents reopening stays native. Restart the system after enabling.</string>
+    <string name="butian_split_summary">Check the current task before entering split screen. System restrictions still apply.</string>
+    <string name="butian_share_summary">Only explicit shares to other apps in the same user profile are eligible. App lists and system restrictions apply.</string>
+    <string name="butian_tile_window_summary">Only supported destinations can open in a floating window. Other tiles keep the system long press.</string>
 </resources>

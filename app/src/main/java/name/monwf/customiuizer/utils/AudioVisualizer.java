@@ -39,7 +39,7 @@ public class AudioVisualizer extends View {
 	private final float mDensity;
 	private final Paint mPaint;
 	private Paint mGlowPaint;
-	private Visualizer mVisualizer;
+	private volatile Visualizer mVisualizer;
 	private ObjectAnimator mVisualizerColorAnimator;
 	private ObjectAnimator mVisualizerGlowColorAnimator;
 
@@ -54,15 +54,16 @@ public class AudioVisualizer extends View {
 	private boolean isOnKeyguard = false;
 	private boolean isExpandedPanel = false;
 	private boolean isOnCustomLockScreen = false;
-	private boolean mPlaying;
-	private boolean mDisplaying;
-	private boolean mDisposed = false;
+	private volatile boolean mPlaying;
+	private volatile boolean mDisplaying;
+	private volatile boolean mDisposed = false;
 	private boolean mFeatureEnabled = false;
 	private boolean mControllerPlaying = false;
-	private int mGeneration = 0;
+	private volatile int mGeneration = 0;
 	private int mOpaqueColor;
 	private int mColor;
 	private final Handler mHandler;
+	private final ModuleHelper.PreferenceObserver preferenceObserver;
 	private Bitmap mArt;
 	private Bitmap mProcessedArt;
 	private final int mBandsNum = 31;
@@ -125,6 +126,7 @@ public class AudioVisualizer extends View {
 
 		@Override
 		public void onFftDataCapture(Visualizer visualizer, byte[] fft, int samplingRate) {
+			if (mDisposed || !mPlaying || !mDisplaying || visualizer != mVisualizer) return;
 			try {
 				float bandWidth = (float)samplingRate / (float)fft.length;
 				int band = 0;
@@ -164,7 +166,7 @@ public class AudioVisualizer extends View {
 		}
 	};
 
-	private void unlinkVisualizer() {
+	private synchronized void unlinkVisualizer() {
 		Visualizer current = mVisualizer;
 		mVisualizer = null;
 		if (current == null) return;
@@ -189,16 +191,22 @@ public class AudioVisualizer extends View {
 				Visualizer created = null;
 				try {
 					created = new Visualizer(0);
-					created.setEnabled(false);
-					created.setCaptureSize(Visualizer.getCaptureSizeRange()[1]);
-					created.setScalingMode(Visualizer.SCALING_MODE_NORMALIZED);
-					created.setDataCaptureListener(mVisualizerListener, Visualizer.getMaxCaptureRate(), false, true);
-					if (mDisposed || generation != mGeneration || !mPlaying || !mDisplaying) {
+					if (created.setEnabled(false) != Visualizer.SUCCESS
+							|| created.setCaptureSize(Visualizer.getCaptureSizeRange()[1]) != Visualizer.SUCCESS
+							|| created.setScalingMode(Visualizer.SCALING_MODE_NORMALIZED) != Visualizer.SUCCESS
+							|| created.setDataCaptureListener(mVisualizerListener, Visualizer.getMaxCaptureRate(),
+									false, true) != Visualizer.SUCCESS) {
 						created.release();
 						return;
 					}
-					mVisualizer = created;
-					created.setEnabled(true);
+					synchronized (AudioVisualizer.this) {
+						if (mDisposed || generation != mGeneration || !mPlaying || !mDisplaying
+								|| created.setEnabled(true) != Visualizer.SUCCESS) {
+							created.release();
+							return;
+						}
+						mVisualizer = created;
+					}
 				} catch (Throwable t) {
 					if (created != null) {
 						try {
@@ -216,7 +224,9 @@ public class AudioVisualizer extends View {
 		Runnable release = new Runnable() {
 			@Override
 			public void run() {
-				if (generation == mGeneration && !mPlaying) unlinkVisualizer();
+				synchronized (AudioVisualizer.this) {
+					if (generation == mGeneration && !mPlaying) unlinkVisualizer();
+				}
 			}
 		};
 		if (immediate) AsyncTask.execute(release);
@@ -241,6 +251,8 @@ public class AudioVisualizer extends View {
 	public void dispose() {
 		if (mDisposed) return;
 		mDisposed = true;
+		ModuleHelper.removePreferenceObserver(preferenceObserver);
+		mHandler.removeCallbacksAndMessages(null);
 		mGeneration++;
 		mPlaying = false;
 		mDisplaying = false;
@@ -310,8 +322,10 @@ public class AudioVisualizer extends View {
 
 		mHandler = new Handler(context.getMainLooper());
 		mFeatureEnabled = MainModule.mPrefs.getBoolean("system_visualizer", false);
-		ModuleHelper.observePreferenceChange(new ModuleHelper.PreferenceObserver() {
-			public void onChange(String key) {
+		preferenceObserver = key -> {
+			if (key == null || !key.startsWith("pref_key_system_visualizer") || mDisposed) return;
+			mHandler.post(() -> {
+				if (mDisposed) return;
 				try {
 					if ("pref_key_system_visualizer".equals(key)) {
 						mFeatureEnabled = MainModule.mPrefs.getBoolean("system_visualizer", false);
@@ -355,6 +369,10 @@ public class AudioVisualizer extends View {
 							mHandler.removeCallbacks(randomizeColor);
 							mHandler.post(randomizeColor);
 							break;
+						case "pref_key_system_visualizer_custom":
+							showOnCustom = MainModule.mPrefs.getBoolean("system_visualizer_custom");
+							updatePlaying();
+							break;
 						case "pref_key_system_visualizer_drawer":
 							showInDrawer = MainModule.mPrefs.getBoolean("system_visualizer_drawer", false);
 							updatePlaying();
@@ -367,8 +385,9 @@ public class AudioVisualizer extends View {
 				} catch (Throwable t) {
 					XposedHelpers.log(t);
 				}
-			}
-		});
+			});
+		};
+		ModuleHelper.observePreferenceChange(preferenceObserver);
 	}
 
 	public AudioVisualizer(Context context, AttributeSet attrs) {
@@ -377,6 +396,13 @@ public class AudioVisualizer extends View {
 
 	public AudioVisualizer(Context context) {
 		this(context, null, 0);
+	}
+
+	@Override
+	public void onVisibilityAggregated(boolean visible) {
+		super.onVisibilityAggregated(visible);
+		if (visible) updatePlaying();
+		else setPlaying(false);
 	}
 
 	@Override
@@ -603,7 +629,7 @@ public class AudioVisualizer extends View {
 		isMusicPlaying = musicActive;
 		mControllerPlaying = controllerPlaying;
 		isOnKeyguard = isKeyguard;
-		isExpandedPanel = showInDrawer && !isOnKeyguard && isExpanded;
+		isExpandedPanel = isExpanded;
 		isOnCustomLockScreen = new File("/data/system/theme/lockscreen").exists();
 		updatePlaying();
 	}
@@ -620,7 +646,8 @@ public class AudioVisualizer extends View {
 	}
 
 	public void updatePlaying() {
-		boolean surface = (isOnKeyguard && (!isOnCustomLockScreen || showOnCustom)) || isExpandedPanel;
+		boolean surface = VisualizerGate.surface(isAttachedToWindow() && isShown() && getWindowVisibility() == VISIBLE,
+				isOnKeyguard, isOnCustomLockScreen, showOnCustom, isExpandedPanel, showInDrawer);
 		setPlaying(!mDisposed && mFeatureEnabled
 				&& VisualizerGate.active(isScreenOn, isMusicPlaying, surface, showWithControllerOnly, mControllerPlaying));
 	}
@@ -639,20 +666,9 @@ public class AudioVisualizer extends View {
 			if (mDisplaying) {
 				mDisplaying = false;
 				stopVisualAnimations();
-				final int generation = mGeneration;
-				if (isOnKeyguard) {
-					animate().alpha(0.0f).withEndAction(new Runnable() {
-						@Override
-						public void run() {
-							if (!mDisposed && generation == mGeneration && !mPlaying) {
-								scheduleUnlinkVisualizer(generation, true);
-							}
-						}
-					}).setDuration(Math.round(600 * animDur / 65f));
-				} else {
-					setAlpha(0.0f);
-					scheduleUnlinkVisualizer(generation, true);
-				}
+				// A screen-off or cancelled animation might never receive an end callback.
+				scheduleUnlinkVisualizer(mGeneration, true);
+				setAlpha(0.0f);
 			}
 		}
 	}

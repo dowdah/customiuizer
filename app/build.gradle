@@ -6,11 +6,12 @@ if (signingFile != null) {
     file(signingFile).withReader('UTF-8') { signingProperties.load(it) }
 }
 
-def lastVersion = 25
-def lastVersionName = "0.2.0-nuwa"
+def lastVersion = 28
+def lastVersionName = "0.2.0-butian.2"
 
 android {
     namespace "name.monwf.customiuizer"
+    compileSdk 36
     signingConfigs {
         if (signingFile != null) {
             nuwa {
@@ -22,12 +23,11 @@ android {
         }
     }
     defaultConfig {
-        applicationId "com.sheldon.pengeek.nuwa"
+        applicationId "com.dowdah.micustomizer"
         resValue "string", "module_package", applicationId
         minSdkVersion 36
         //noinspection OldTargetApi,ExpiredTargetSdkVersion
         targetSdkVersion 36
-        compileSdk 36
         versionCode lastVersion
         versionName lastVersionName
         resConfigs 'ru-rRU', 'zh-rCN', 'ja-rJP', 'vi-rVN', 'cs-rCZ', 'pt-rBR', 'tr-rTR', 'es-rES'

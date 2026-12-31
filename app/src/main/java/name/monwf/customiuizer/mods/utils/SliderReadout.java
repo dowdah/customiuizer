@@ -12,6 +12,11 @@ public final class SliderReadout {
         return (int) ((long) clamped * 100L / max);
     }
 
+    public static int topMargin(int dp, float density, int reservedTop, int rootTop) {
+        int offset = Math.round(Math.max(0, Math.min(50, dp)) * density);
+        return Math.max(0, reservedTop - Math.max(0, rootTop)) + offset;
+    }
+
     public static boolean owns(long active, long event) {
         return active > 0L && active == event;
     }

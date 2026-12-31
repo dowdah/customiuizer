@@ -744,6 +744,7 @@
 		<name.monwf.customiuizer.prefs.CheckBoxPreferenceEx
 			android:key="pref_key_system_cc_freeform_when_longclick"
 			android:title="@string/system_cc_freeform_when_longclick_title"
+			android:summary="@string/butian_tile_window_summary"
 			android:defaultValue="false" />
 
 		<name.monwf.customiuizer.prefs.CheckBoxPreferenceEx
@@ -954,13 +955,13 @@
 		<name.monwf.customiuizer.prefs.CheckBoxPreferenceEx
 			android:key="pref_key_system_fw_splitscreen"
 			android:title="@string/system_fw_splitscreen_title"
-			android:summary="@string/system_fw_splitscreen_summ"
+			android:summary="@string/butian_split_summary"
 			android:defaultValue="false" />
 
 		<name.monwf.customiuizer.prefs.CheckBoxPreferenceEx
 			android:key="pref_key_system_fw_forcein_actionsend"
 			android:title="@string/system_fw_forcein_actionsend_title"
-			android:summary="@string/array_expandnotifs_allbutblack"
+			android:summary="@string/butian_share_summary"
 			android:defaultValue="false" />
 
 		<name.monwf.customiuizer.prefs.CheckBoxPreferenceEx

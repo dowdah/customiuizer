@@ -130,6 +130,7 @@ import name.monwf.customiuizer.R;
 import name.monwf.customiuizer.mods.utils.HookerClassHelper;
 import name.monwf.customiuizer.mods.utils.AutoRange;
 import name.monwf.customiuizer.mods.utils.ShareWindow;
+import name.monwf.customiuizer.mods.utils.WindowHistory;
 import name.monwf.customiuizer.mods.utils.SplitRoute;
 import name.monwf.customiuizer.mods.utils.AlarmIconTiming;
 import name.monwf.customiuizer.mods.utils.ChannelTarget;
@@ -141,7 +142,6 @@ import name.monwf.customiuizer.mods.utils.PanelClock;
 import name.monwf.customiuizer.mods.utils.PrefLookup;
 import name.monwf.customiuizer.mods.utils.ResourceConstants;
 import name.monwf.customiuizer.mods.utils.ResourceHooks;
-import name.monwf.customiuizer.mods.utils.TileAction;
 import name.monwf.customiuizer.mods.utils.WeatherDataController;
 import name.monwf.customiuizer.mods.utils.XposedHelpers;
 import name.monwf.customiuizer.utils.AudioVisualizer;
@@ -1366,20 +1366,19 @@ public class System {
         int timeout = MainModule.mPrefs.getInt("system_chargeanimtime", 20) * 1000;
         ModuleHelper.findAndHookMethod("com.miui.charge.container.MiuiChargeAnimationView", lpparam.getClassLoader(), "getAnimationDuration", HookerClassHelper.returnConstant(timeout));
     }
-    private static volatile float brightnessMaximum = 1.0f;
-    private static volatile float brightnessMinimum = 0f;
     private static volatile int GAMMA_SPACE_MAX = -1;
 
-    private static float autoBrightnessBound(Object controller, String fieldName, float fallback) {
-        Object value = ModuleHelper.getObjectFieldSilently(controller, fieldName);
-        if (value instanceof Float f && Float.isFinite(f)) return f;
-        if (value instanceof Integer i) return i.floatValue();
-        return fallback;
+    // Bounded capability reports only: fixed reasons, no package names, intents or user values.
+    private static final java.util.Set<String> reportedCapabilities =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    private static void reportCapability(String reason) {
+        if (reportedCapabilities.add(reason)) XposedHelpers.log("Butian capability " + reason);
     }
 
     private static Float convertedLinearLimit(int percent, float envMin, float envMax,
                                               Class<?> brightnessUtils, int gammaMax) {
-        if (!Float.isFinite(envMin) || !Float.isFinite(envMax) || envMin < 0f || envMax > 1f || envMin > envMax) {
+        if (!Float.isFinite(envMin) || !Float.isFinite(envMax) || envMin < 0f || envMax > 1f || envMin >= envMax) {
             return null;
         }
         try {
@@ -1394,7 +1393,7 @@ public class System {
     }
 
     private static float applyAutoBrightnessRange(float val, Object controller, Class<?> brightnessUtils) {
-        if (!Float.isFinite(val) || val < 0f) return val;
+        if (!MainModule.mPrefs.getBoolean("system_autobrightness") || !Float.isFinite(val) || val < 0f) return val;
         if (GAMMA_SPACE_MAX <= 0) {
             try {
                 GAMMA_SPACE_MAX = XposedHelpers.getStaticIntField(brightnessUtils, "GAMMA_SPACE_MAX");
@@ -1405,61 +1404,55 @@ public class System {
         boolean limitMin = MainModule.mPrefs.getBoolean("system_autobrightness_limitmin");
         boolean limitMax = MainModule.mPrefs.getBoolean("system_autobrightness_limitmax");
         if (!limitMin && !limitMax) return val;
-        float envMin = autoBrightnessBound(controller, "mScreenBrightnessRangeMinimum", brightnessMinimum);
-        float envMax = autoBrightnessBound(controller, "mScreenBrightnessRangeMaximum", brightnessMaximum);
-        Float min = limitMin ? convertedLinearLimit(
-                MainModule.mPrefs.getInt("system_autobrightness_min", 25), envMin, envMax,
-                brightnessUtils, GAMMA_SPACE_MAX) : null;
-        Float max = limitMax ? convertedLinearLimit(
-                MainModule.mPrefs.getInt("system_autobrightness_max", 75), envMin, envMax,
-                brightnessUtils, GAMMA_SPACE_MAX) : null;
-        if ((limitMin && min == null) || (limitMax && max == null)) return val;
-        return AutoRange.limit(val, min, max);
+        Integer low = limitMin ? MainModule.mPrefs.getInt("system_autobrightness_min", 25) : null;
+        Integer high = limitMax ? MainModule.mPrefs.getInt("system_autobrightness_max", 75) : null;
+        if (!AutoRange.validPercents(low, high)) return val;
+        // These are per-controller panel limits. The UI darkening overlay may refer to another display.
+        float envMin = XposedHelpers.getFloatField(controller, "mScreenBrightnessRangeMinimum");
+        float envMax = XposedHelpers.getFloatField(controller, "mScreenBrightnessRangeMaximum");
+        Float min = low == null ? null : convertedLinearLimit(low, envMin, envMax, brightnessUtils, GAMMA_SPACE_MAX);
+        Float max = high == null ? null : convertedLinearLimit(high, envMin, envMax, brightnessUtils, GAMMA_SPACE_MAX);
+        if ((limitMin && min == null) || (limitMax && max == null)) {
+            reportCapability("brightness conversion unavailable");
+            return val;
+        }
+        float limited = AutoRange.limit(val, min, max);
+        if (limited != val) reportCapability("brightness bound applied before ROM limits");
+        return limited;
     }
 
     public static void AutoBrightnessRangeHook(SystemServerStartingParam lpparam) {
         ClassLoader loader = lpparam.getClassLoader();
         final Class<?> brightnessUtils = findClassIfExists(
                 "com.miui.server.input.knock.checker.KnockGestureHorizontalBrightness$BrightnessUtils", loader);
-        if (brightnessUtils == null) return;
-        MethodHook automaticHook = new MethodHook() {
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                if (param.getResult() instanceof Float val) {
-                    param.setResult(applyAutoBrightnessRange(val, param.getThisObject(), brightnessUtils));
-                }
-            }
-        };
-        ModuleHelper.findAndHookMethodSilently("com.android.server.display.AutomaticBrightnessController",
-                loader, "clampScreenBrightness", float.class, automaticHook);
-        ModuleHelper.findAndHookMethodSilently("com.android.server.display.DisplayPowerController",
-                loader, "clampScreenBrightness", float.class, new MethodHook() {
-                    @Override
-                    protected void after(final MethodHookParam param) throws Throwable {
-                        if (!(param.getResult() instanceof Float val)) return;
-                        Object strategy = ModuleHelper.getObjectFieldSilently(
-                                param.getThisObject(), "mAutomaticBrightnessStrategy");
-                        boolean auto = false;
-                        if (strategy != null && strategy != ModuleHelper.NOT_EXIST_SYMBOL) {
-                            Object use = ModuleHelper.callMethodSilently(strategy, "shouldUseAutoBrightness");
-                            if (use instanceof Boolean b) auto = b;
-                            else auto = Boolean.TRUE.equals(ModuleHelper.getObjectFieldSilently(strategy, "mUseAutoBrightness"));
-                        }
-                        if (!auto) return;
-                        param.setResult(applyAutoBrightnessRange(val, param.getThisObject(), brightnessUtils));
-                    }
-                });
-        ModuleHelper.findAndHookMethodSilently("com.android.server.MiuiUiModeManagerServiceStubImpl",
-                loader, "updateAlpha", Context.class, float.class, float.class, float.class, new MethodHook() {
-                    @Override
-                    protected void before(MethodHookParam param) throws Throwable {
-                        if (param.getArgsCount() >= 4 && param.getArgs()[3] instanceof Float min
-                                && param.getArgs()[2] instanceof Float max) {
-                            brightnessMinimum = min;
-                            brightnessMaximum = max;
+        if (brightnessUtils == null) {
+            reportCapability("brightness utility unavailable");
+            return;
+        }
+        // On nuwa, DisplayPowerController.clampScreenBrightness handles doze, offload
+        // and manual fallback. Only the automatic controller sees the normal auto sample.
+        String automatic = "com.android.server.display.AutomaticBrightnessController";
+        boolean installed = ModuleHelper.findAndHookMethodSilently(automatic, loader,
+                "clampScreenBrightness", float.class, new MethodHook() {
+                    @Override protected void before(MethodHookParam param) {
+                        if (!(param.getArgs()[0] instanceof Float value)) return;
+                        Object controller = param.getThisObject();
+                        try {
+                            if (!AutoRange.sample(XposedHelpers.getIntField(controller, "mState"),
+                                    XposedHelpers.getIntField(controller, "mDisplayState"),
+                                    XposedHelpers.getBooleanField(controller, "mIsNightWakeMode"), value,
+                                    XposedHelpers.getFloatField(controller, "mRawScreenAutoBrightness"),
+                                    XposedHelpers.getFloatField(controller, "mScreenAutoBrightness"))) return;
+                            // Let the original method impose its current thermal and panel constraints last.
+                            param.getArgs()[0] = applyAutoBrightnessRange(value, controller, brightnessUtils);
+                        } catch (Throwable ignored) {
+                            reportCapability("automatic brightness sample unavailable");
                         }
                     }
                 });
+        boolean caller = installed && XposedHelpers.deoptimize(findMethodExactIfExists(
+                automatic, loader, "updateAutoBrightness", boolean.class, boolean.class));
+        reportCapability("brightness hook=" + installed + " caller=" + caller);
     }
 
     public static void AutoBrightnessAfterScreenOffHook(SystemServerStartingParam lpparam) {
@@ -1491,9 +1484,10 @@ public class System {
                                     if (fallback instanceof Integer i) previous = i;
                                 }
                             }
-                            candidate = previous >= 0 && AutoRange.reset(auto, reportOnly, previous, next);
+                            candidate = MainModule.mPrefs.getBoolean("system_autobrightness_reset_when_screenoff")
+                                    && AutoRange.reset(auto, reportOnly, previous, next);
                         } catch (Throwable t) {
-                            XposedHelpers.log("Auto brightness off reset probe: " + t.getClass().getSimpleName());
+                            reportCapability("automatic brightness off state unavailable");
                         }
                         XposedHelpers.setAdditionalInstanceField(controller, "nuwaAutoResetCandidate", candidate);
                     }
@@ -1512,7 +1506,7 @@ public class System {
                             if (automatic == null || automatic == ModuleHelper.NOT_EXIST_SYMBOL) return;
                             XposedHelpers.callMethod(automatic, "resetShortTermModel");
                         } catch (Throwable t) {
-                            XposedHelpers.log("Auto brightness off reset: " + t.getClass().getSimpleName());
+                            reportCapability("automatic brightness reset unavailable");
                         }
                     }
                 });
@@ -1714,65 +1708,6 @@ public class System {
                             baseContent.setTextColor(subTextResId, (int)XposedHelpers.getAdditionalInstanceField(notification, "mSecondaryTextColor"));
                         }
                     }
-                }
-            }
-        });
-    }
-
-    public static void QSHapticHook(PackageReadyParam lpparam) {
-        ModuleHelper.hookAllMethods("com.android.systemui.qs.tileimpl.QSTileImpl", lpparam.getClassLoader(), "click", new MethodHook() {
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                try {
-                    Object mState = XposedHelpers.callMethod(param.getThisObject(), "getState");
-                    int state = mState == null ? 0 : XposedHelpers.getIntField(mState, "state");
-                    Context mContext = (Context) XposedHelpers.getObjectField(param.getThisObject(), "mContext");
-                    if (mContext == null) return;
-                    boolean ignoreSystem = MainModule.mPrefs.getBoolean("system_qshaptics_ignore");
-                    int mode = MainModule.mPrefs.getStringAsInt("system_qshaptics", 1);
-                    boolean systemOn = Settings.System.getInt(mContext.getContentResolver(),
-                            "haptic_feedback_enabled", 1) != 0;
-                    int action = TileAction.haptic(mode, state, systemOn, ignoreSystem);
-                    if (action == 2 || action == 3) {
-                        final Context delayedContext = mContext;
-                        final int delayedAction = action;
-                        final int delayedMode = mode;
-                        final boolean delayedIgnore = ignoreSystem;
-                        try {
-                            android.util.Log.e("ButianHaptic", "ButianHaptic schedule mode=" + delayedMode
-                                    + " state=" + state + " systemOn=" + systemOn
-                                    + " ignore=" + delayedIgnore + " action=" + delayedAction + " delayMs=180");
-                        } catch (Throwable ignoredLog) {
-                        }
-                        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
-                            @Override
-                            public void run() {
-                                try {
-                                    android.util.Log.e("ButianHaptic", "ButianHaptic delayed run mode="
-                                            + delayedMode + " ignore=" + delayedIgnore + " action=" + delayedAction);
-                                } catch (Throwable ignoredLog) {
-                                }
-                                try {
-                                    // MIUI's legacy constants are swapped relative to their sensory result:
-                                    // isStrong=true -> LONG_PRESS -> CLICK(0,.625); false -> VIRTUAL_KEY -> HEAVY_CLICK(5,1).
-                                    if (delayedAction == 2) {
-                                        Helpers.performStrongVibration(delayedContext, delayedIgnore);
-                                    } else {
-                                        Helpers.performLightVibration(delayedContext, delayedIgnore);
-                                    }
-                                    try {
-                                        android.util.Log.e("ButianHaptic", "ButianHaptic delayed returned mode="
-                                                + delayedMode + " action=" + delayedAction);
-                                    } catch (Throwable ignoredLog) {
-                                    }
-                                } catch (Throwable t) {
-                                    XposedHelpers.log("Quick tile haptic delayed: " + t.getClass().getSimpleName());
-                                }
-                            }
-                        }, 180L);
-                    }
-                } catch (Throwable t) {
-                    XposedHelpers.log("Quick tile haptic: " + t.getClass().getSimpleName());
                 }
             }
         });
@@ -2539,6 +2474,7 @@ public class System {
     private static boolean activeVizScreenHooksInstalled;
 
     private static void logVisualizer(String message) {
+        if (!name.monwf.customiuizer.BuildConfig.DEBUG) return;
         try {
             android.util.Log.e("ButianVisualizer", "ButianVisualizer " + message);
         } catch (Throwable ignored) {
@@ -2583,6 +2519,7 @@ public class System {
             visualizer.updatePlaybackState(musicActive, controllerPlaying,
                     activeVizKeyguardShowing, activeVizPanelExpanded);
         } catch (Throwable t) {
+            visualizer.setPlaying(false);
             logVisualizer("state update error=" + t.getClass().getName() + ":" + t.getMessage());
         }
     }
@@ -2624,10 +2561,14 @@ public class System {
 
     private static void refreshActiveAudioVisualizerFromManager(Object manager, Context context) {
         AudioVisualizer visualizer = activeAudioViz;
-        if (visualizer == null || manager == null || manager == ModuleHelper.NOT_EXIST_SYMBOL) return;
+        if (visualizer == null) return;
+        Object controller = manager == null || manager == ModuleHelper.NOT_EXIST_SYMBOL
+                ? null : ModuleHelper.getObjectFieldSilently(manager, "mMediaController");
+        // A null controller is a state change. Never apply the previous player's state
+        // to a new session. Missing artwork must not prevent releasing capture.
+        activeMediaController = controller instanceof MediaController current ? current : null;
+        updateActiveAudioVisualizerState(visualizer.getContext());
         try {
-            Object controller = ModuleHelper.getObjectFieldSilently(manager, "mMediaController");
-            if (controller instanceof MediaController) activeMediaController = (MediaController) controller;
             Object rawMetadata = ModuleHelper.getObjectFieldSilently(manager, "mMediaMetadata");
             MediaMetadata metadata = rawMetadata instanceof MediaMetadata ? (MediaMetadata) rawMetadata : null;
             Bitmap art = null;
@@ -2636,16 +2577,16 @@ public class System {
                 if (art == null) art = metadata.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
                 if (art == null) art = metadata.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON);
             }
-            if (art == null && context != null) {
+            if (art == null && context != null && MainModule.mPrefs.getStringAsInt("system_visualizer_color", 1) == 1) {
                 WallpaperManager wallpaperMgr = WallpaperManager.getInstance(context);
                 @SuppressLint("MissingPermission") Drawable wallpaperDrawable = wallpaperMgr.getDrawable();
                 if (wallpaperDrawable instanceof BitmapDrawable) {
                     art = ((BitmapDrawable) wallpaperDrawable).getBitmap();
                 }
             }
-            updateActiveAudioVisualizerState(context);
             visualizer.updateMusicArt(art);
         } catch (Throwable t) {
+            visualizer.updateMusicArt(null);
             logVisualizer("media refresh error=" + t.getClass().getName() + ":" + t.getMessage());
         }
     }
@@ -2798,11 +2739,11 @@ public class System {
                     protected void after(MethodHookParam param) {
                         try {
                             final Object manager = param.getThisObject();
-                            final Context context = (Context) XposedHelpers.getObjectField(manager, "mContext");
-                            new Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
-                                @Override
-                                public void run() {
-                                    if (activeAudioViz != null) refreshActiveAudioVisualizerFromManager(manager, context);
+                            final AudioVisualizer owner = activeAudioViz;
+                            if (owner == null) return;
+                            owner.postDelayed(() -> {
+                                if (owner == activeAudioViz && owner.isAttachedToWindow()) {
+                                    refreshActiveAudioVisualizerFromManager(manager, owner.getContext());
                                 }
                             }, 80L);
                         } catch (Throwable t) {
@@ -3956,12 +3897,11 @@ public class System {
         ModuleHelper.findAndHookMethod("com.android.server.wm.MiuiFreeformServiceImpl", lpparam.getClassLoader(), "supportsFreeform", HookerClassHelper.returnConstant(true));
     }
 
-    private static String freeformCallingPackage = "SkipCheck";
-
     private static final Object freeformRequestLock = new Object();
     private static FreeformRequest pendingFreeformRequest;
 
     private static void logFreeform(String message) {
+        if (!name.monwf.customiuizer.BuildConfig.DEBUG) return;
         try {
             android.util.Log.e("ButianFreeform", "ButianFreeform " + message);
         } catch (Throwable ignored) {
@@ -4012,70 +3952,9 @@ public class System {
                 logFreeform("consume expired dropped=true");
                 return false;
             }
-            if (request.componentName != null) {
-                if (!"com.android.systemui".equals(callingPackage)) {
-                    logFreeform("consume skip mode=component reason=caller_mismatch pendingRetained=true");
-                    return false;
-                }
-                if (!FreeformRequestPolicy.validComponentUserId(request.userId)
-                        || launchUser < 0 || request.userId != launchUser) {
-                    pendingFreeformRequest = null;
-                    logFreeform("consume blocked mode=component reason=user_mismatch dropped=true");
-                    return false;
-                }
-                pendingFreeformRequest = null;
-                boolean matched = request.matches(intent, launchUser);
-                if (matched) {
-                    logFreeform("consume stage=decision mode=component targetMatch=true allowed=true"
-                            + " matchBy=" + (intent.getComponent() != null ? "component" : "implicitPackageAction")
-                            + " once=true cleared=true launchUser=" + launchUser);
-                } else {
-                    String shape = freeformIntentShape(intent);
-                    logFreeform("consume miss mode=component reason="
-                            + ("unknown".equals(shape) ? "target_unknown" : "target_mismatch")
-                            + " targetShape=" + shape
-                            + " targetMatch=false allowed=false once=true cleared=true launchUser=" + launchUser);
-                }
-                return matched;
-            }
-            if (!request.matches(intent, launchUser)) {
-                logFreeform("consume miss mode=legacyPackage reason=target_mismatch pendingRetained=true targetKnown="
-                        + (intent != null && intent.getComponent() != null));
-                return false;
-            }
+            if (!"com.android.systemui".equals(callingPackage)) return false;
             pendingFreeformRequest = null;
-            logFreeform("consume stage=decision mode=legacyPackage targetMatch=true allowed=true once=true cleared=true");
-            return true;
-        }
-    }
-
-    private static void discardMatchingFreeformRequest(Intent intent, String callingPackage, int launchUser) {
-        synchronized (freeformRequestLock) {
-            FreeformRequest request = pendingFreeformRequest;
-            if (request == null || request.componentName == null) {
-                logFreeform("consume skip mode=nativeAlreadyFreeform reason=pending_empty_or_legacy callerKind="
-                        + FreeformRequestPolicy.callerKind(callingPackage) + " targetShape="
-                        + freeformIntentShape(intent));
-                return;
-            }
-            if (!"com.android.systemui".equals(callingPackage)) {
-                logFreeform("consume skip mode=nativeAlreadyFreeform reason=caller_mismatch pendingRetained=true");
-                return;
-            }
-            if (!FreeformRequestPolicy.validComponentUserId(request.userId) || launchUser < 0
-                    || request.userId != launchUser) {
-                logFreeform("consume blocked mode=nativeAlreadyFreeform reason=user_mismatch");
-                return;
-            }
-            if (!request.matches(intent, launchUser)) {
-                logFreeform("consume miss mode=nativeAlreadyFreeform reason=target_mismatch targetShape="
-                        + freeformIntentShape(intent));
-                return;
-            }
-            pendingFreeformRequest = null;
-            logFreeform("consume stage=decision mode=component nativeAlreadyFreeform=true matchBy="
-                    + (intent.getComponent() != null ? "component" : "implicitPackageAction")
-                    + " once=true cleared=true");
+            return launchUser >= 0 && launchUser == request.userId && request.matches(intent, launchUser);
         }
     }
 
@@ -4098,25 +3977,6 @@ public class System {
         }
     }
 
-    private static String freeformArgTypes(Object[] args) {
-        StringBuilder out = new StringBuilder();
-        if (args == null) return "null";
-        for (int i = 0; i < args.length; i++) {
-            if (i > 0) out.append(',');
-            Object arg = args[i];
-            out.append(i).append(':');
-            if (arg == null) {
-                out.append("null");
-            } else if (arg instanceof Boolean) {
-                out.append("Boolean=").append(arg);
-            } else {
-                String simple = arg.getClass().getSimpleName();
-                out.append(simple.isEmpty() ? arg.getClass().getName() : simple);
-            }
-        }
-        return out.toString();
-    }
-
     private static int freeformLaunchUser(Object activityInfo) {
         try {
             Object appInfo = XposedHelpers.getObjectField(activityInfo, "applicationInfo");
@@ -4128,257 +3988,117 @@ public class System {
         }
     }
 
-    private static Object buildFreeformSafeOptions(Object service, Object[] hookArgs, String packageName,
-                                                   ClassLoader loader) {
-        if (packageName == null || hookArgs == null || hookArgs.length <= 9) return null;
-        try {
-            Object supervisor = hookArgs[9];
-            Object atms = ModuleHelper.getObjectFieldSilently(supervisor, "mService");
-            Object rawContext = ModuleHelper.getObjectFieldSilently(atms, "mContext");
-            if (!(rawContext instanceof Context context)) {
-                logFreeform("error stage=buildFreeformOptions reason=context_unavailable");
-                return null;
-            }
-            Class<?> utilClass = findClass("android.util.MiuiMultiWindowUtils", loader);
-            String contextPkg = "";
-            try {
-                contextPkg = String.valueOf(context.getPackageName());
-            } catch (Throwable ignored) {
-            }
-            StringBuilder diag = new StringBuilder("diag stage=buildOptions contextClass=")
-                    .append(context.getClass().getName())
-                    .append(" contextPkgLen=").append(contextPkg.length())
-                    .append(" targetPkgLen=").append(packageName.length())
-                    .append(" targetPkgHash=").append(Integer.toHexString(packageName.hashCode()))
-                    .append(" flagsNoCheck=true ignoredFourthFlag=false");
-            String[] boolMethods = {"isUserAMonkey", "supportFreeform"};
-            for (String name : boolMethods) {
-                try {
-                    Object v = XposedHelpers.callStaticMethod(utilClass, name);
-                    diag.append(' ').append(name).append('=').append(v);
-                } catch (Throwable t) {
-                    diag.append(' ').append(name).append("=error:").append(t.getClass().getSimpleName());
-                }
-            }
-            try {
-                Object v = XposedHelpers.callStaticMethod(utilClass, "checkAuthority", context);
-                diag.append(" checkAuthority=").append(v);
-            } catch (Throwable t) {
-                diag.append(" checkAuthority=error:").append(t.getClass().getSimpleName());
-            }
-            try {
-                Object v = XposedHelpers.callStaticMethod(utilClass, "isDesktopMode", context);
-                diag.append(" desktopMode=").append(v);
-            } catch (Throwable t) {
-                diag.append(" desktopMode=error:").append(t.getClass().getSimpleName());
-            }
-            try {
-                Object v = XposedHelpers.callStaticMethod(utilClass, "packageSupportFreeform", context, packageName);
-                diag.append(" packageSupportFreeform=").append(v);
-            } catch (Throwable t) {
-                diag.append(" packageSupportFreeform=error:").append(t.getClass().getSimpleName());
-            }
-            logFreeform(diag.toString());
-            ActivityOptions options = android.util.MiuiMultiWindowUtils.getActivityOptions(
-                    context, packageName, true, false);
-            if (options == null) {
-                logFreeform("fallback stage=buildFreeformOptions reason=utility_options_null action=directActivityOptions");
-                options = buildDirectFreeformOptions(utilClass, context, packageName);
-                if (options == null) {
-                    logFreeform("error stage=buildFreeformOptions reason=direct_options_null");
-                    return null;
-                }
-            } else {
-                logFreeform("primary stage=buildFreeformOptions optionClass=" + options.getClass().getName());
-            }
-            try {
-                XposedHelpers.callMethod(options, "setFreeformAnimation", false);
-            } catch (Throwable ignored) {
-            }
-            int launchMode = -1;
-            try {
-                launchMode = XposedHelpers.getIntField(options, "mLaunchWindowingMode");
-            } catch (Throwable ignored) {
-            }
-            if (launchMode != 5) {
-                logFreeform("error stage=buildFreeformOptions reason=windowMode_not_freeform mode=" + launchMode);
-                return null;
-            }
-            Bundle bundle = options.toBundle();
-            long token = Binder.clearCallingIdentity();
-            Object safeOptions;
-            try {
-                Class<?> safeClass = findClass("com.android.server.wm.SafeActivityOptions", loader);
-                safeOptions = XposedHelpers.callStaticMethod(safeClass, "fromBundle", bundle,
-                        Binder.getCallingPid(), Binder.getCallingUid());
-            } finally {
-                Binder.restoreCallingIdentity(token);
-            }
-            if (safeOptions == null) {
-                logFreeform("error stage=buildFreeformOptions reason=safeOptions_null optionClass="
-                        + options.getClass().getName());
-                return null;
-            }
-            logFreeform("built stage=freeformOptions mode=" + launchMode + " optionClass="
-                    + options.getClass().getName() + " safeClass=" + safeOptions.getClass().getName());
-            return safeOptions;
-        } catch (Throwable t) {
-            logFreeform("error stage=buildFreeformOptions exception=" + t.getClass().getName() + ":" + t.getMessage());
-            return null;
-        }
+    // Do not replace an explicit mode, task, display or split-screen request. The ROM's own
+    // result wins. For an existing options object keep its caller identity and other metadata.
+    private static boolean implicitWindow(ActivityOptions options) {
+        if (options == null) return true;
+        return XposedHelpers.getIntField(options, "mLaunchWindowingMode") == 0
+                && options.getLaunchBounds() == null
+                && options.getLaunchDisplayId() <= 0
+                && (int) XposedHelpers.callMethod(options, "getLaunchTaskId") == -1
+                && XposedHelpers.callMethod(options, "getLaunchRootTask") == null;
     }
 
-    private static ActivityOptions buildDirectFreeformOptions(Class<?> utilClass, Context context,
-                                                              String packageName) {
-        try {
-            ActivityOptions options = ActivityOptions.makeBasic();
-            XposedHelpers.callMethod(options, "setLaunchWindowingMode", 5);
-            boolean normal = false;
-            try {
-                Object v = XposedHelpers.callStaticMethod(utilClass, "isNormalFreeForm", context, packageName, null);
-                normal = Boolean.TRUE.equals(v);
-            } catch (Throwable t) {
-                logFreeform("warn stage=directFreeform isNormalFreeForm error=" + t.getClass().getSimpleName());
-            }
-            android.graphics.Rect bounds = null;
-            try {
-                Object v = XposedHelpers.callStaticMethod(utilClass, "getCustomFreeformRect",
-                        context, -1, -1, false, packageName, normal);
-                if (v instanceof android.graphics.Rect) bounds = (android.graphics.Rect) v;
-            } catch (Throwable t) {
-                logFreeform("warn stage=directFreeform getCustomFreeformRect error=" + t.getClass().getSimpleName());
-            }
-            android.util.DisplayMetrics dm = context.getResources().getDisplayMetrics();
-            int displayWidth = dm.widthPixels;
-            int displayHeight = dm.heightPixels;
-            long displayArea = (long) displayWidth * (long) displayHeight;
-            int receivedWidth = bounds == null ? -1 : bounds.width();
-            int receivedHeight = bounds == null ? -1 : bounds.height();
-            long receivedArea = receivedWidth > 0 && receivedHeight > 0
-                    ? (long) receivedWidth * (long) receivedHeight : 0L;
-            double receivedPct = displayArea > 0 ? receivedArea * 100.0 / displayArea : 0.0;
-            boolean acceptedMiuiRect = bounds != null && displayArea > 0
-                    && receivedWidth > 0 && receivedHeight > 0
-                    && receivedWidth < displayWidth && receivedHeight < displayHeight
-                    && bounds.left >= 0 && bounds.top >= 0
-                    && bounds.right <= displayWidth && bounds.bottom <= displayHeight
-                    && receivedArea * 100L < displayArea * 95L;
-            logFreeform("boundsCheck stage=directFreeform display=" + displayWidth + "x" + displayHeight
-                    + " received=" + receivedWidth + "x" + receivedHeight + " receivedAreaPct=" + receivedPct
-                    + " acceptedMiuiRect=" + acceptedMiuiRect + " maxAreaPct=95.0");
-            String boundsSource = "miuiCustomRect";
-            if (!acceptedMiuiRect) {
-                if (displayWidth <= 0 || displayHeight <= 0) {
-                    logFreeform("error stage=directFreeform reason=invalid_display display="
-                            + displayWidth + "x" + displayHeight);
-                    return null;
+    private static void applyWindowRequest(MethodHookParam param, ClassLoader loader) throws Throwable {
+        Object request = param.getThisObject();
+        if (request == null) return;
+        GlobalWindowPlacement.forgetRequest(request);
+        // Request.resolveActivity returns 0 only after the ROM has accepted resolution.
+        if (!Integer.valueOf(0).equals(param.getResult())) return;
+        if (!(XposedHelpers.getObjectField(request, "ephemeralIntent") instanceof Intent source)
+                || !(XposedHelpers.getObjectField(request, "intent") instanceof Intent intent)
+                || !(XposedHelpers.getObjectField(request, "callingPackage") instanceof String caller)) return;
+        boolean tileCaller = "com.android.systemui".equals(caller) && hasPendingFreeformRequest();
+        boolean send = Intent.ACTION_SEND.equals(source.getAction());
+        if (send) reportCapability("share resolved");
+        boolean desktop = WindowHistory.desktop(caller, source.getAction(),
+                source.hasCategory(Intent.CATEGORY_LAUNCHER), source.getComponent() != null);
+        if (!tileCaller && !send && !(desktop && GlobalWindowPlacement.enabled())) return;
+        if (!(XposedHelpers.getObjectField(request, "activityInfo") instanceof android.content.pm.ActivityInfo info)) return;
+        int user = freeformLaunchUser(info);
+        boolean tile = tileCaller && consumeFreeformRequest(intent, caller, user);
+        if (!tile && !send && !desktop) return;
+        if (user < 0 || user != XposedHelpers.getIntField(request, "userId") || info.packageName == null
+                || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT) != 0) return;
+        boolean pending = XposedHelpers.getObjectField(request, "originatingPendingIntent") != null;
+        boolean embedded = XposedHelpers.getObjectField(request, "inTask") != null
+                || XposedHelpers.getObjectField(request, "inTaskFragment") != null;
+        Object atms = XposedHelpers.getObjectField(param.getArgs()[0], "mService");
+        if (!Boolean.FALSE.equals(XposedHelpers.callMethod(atms, "isInSplitScreenWindowingMode"))) return;
+        int current = (int) XposedHelpers.callMethod(atms, "getCurrentUserId");
+        if (current != user) return;
+        Context context = (Context) XposedHelpers.getObjectField(atms, "mContext");
+        int uid = XposedHelpers.getIntField(request, "realCallingUid");
+        int pid = XposedHelpers.getIntField(request, "realCallingPid");
+        int packageUid = (int) XposedHelpers.callMethod(context.getPackageManager(), "getPackageUidAsUser",
+                caller, user);
+        if (pid <= 0 || !WindowHistory.direct(XposedHelpers.getIntField(request, "callingUid"),
+                uid, packageUid, pending, embedded)) {
+            if (send) reportCapability("share indirect, embedded or user mismatch");
+            return;
+        }
+        String pkg = info.packageName;
+        boolean forceShare = false;
+        if (tile) {
+            if (!MainModule.mPrefs.getBoolean("system_cc_freeform_when_longclick")
+                    || !FreeformRequestPolicy.supportedTarget(pkg, new ComponentName(pkg, info.name).flattenToString())
+                    || !pkg.equals(intent.getComponent() != null ? intent.getComponent().getPackageName() : intent.getPackage())) return;
+        } else {
+            // resolveActivity() populates intent.component even for implicit sends. Require
+            // the actual pre-resolution component to survive without redirection.
+            ComponentName target = source.getComponent();
+            if (target == null || !target.equals(intent.getComponent()) || !pkg.equals(target.getPackageName())
+                    || !source.getAction().equals(intent.getAction())) return;
+            if (send) {
+                int callerUser = (int) XposedHelpers.callStaticMethod(UserHandle.class, "getUserId", uid);
+                if (!ShareWindow.matches(source.getAction(), caller, target.getPackageName(), pkg, callerUser, user, current)) return;
+                if (MainModule.mPrefs.getBoolean("system_fw_forcein_actionsend")) {
+                    boolean listed = MainModule.mPrefs.getStringSet("system_fw_forcein_actionsend_apps").contains(pkg);
+                    if (!ShareWindow.allow(true, MainModule.mPrefs.getBoolean("system_fw_forcein_actionsend_in_whitelist"),
+                            listed, false, true)) return;
+                    forceShare = true;
                 }
-                int width = Math.max(1, Math.round(Math.min(displayWidth, displayHeight) * 0.72f));
-                int height = Math.max(1, Math.round(Math.max(displayWidth, displayHeight) * 0.58f));
-                int left = Math.max(0, (displayWidth - width) / 2);
-                int top = Math.max(0, (displayHeight - height) / 3);
-                bounds = new android.graphics.Rect(left, top, left + width, top + height);
-                boundsSource = "computedCenteredRect";
+                // Result-bearing shares must stay with their caller even when only history is on.
+                if (!ShareWindow.eligible(XposedHelpers.getIntField(request, "requestCode"),
+                        ((source.getFlags() | intent.getFlags()) & Intent.FLAG_ACTIVITY_FORWARD_RESULT) != 0,
+                        forceShare, GlobalWindowPlacement.enabled())) return;
+                reportCapability("share eligible");
             }
-            XposedHelpers.callMethod(options, "setLaunchBounds", bounds);
-            try {
-                XposedHelpers.callMethod(options, "setMiuiConfigFlag", 2);
-            } catch (Throwable t) {
-                logFreeform("warn stage=directFreeform setMiuiConfigFlag error=" + t.getClass().getSimpleName());
-            }
-            float scale = 1.0f;
-            try {
-                Object v = XposedHelpers.callStaticMethod(utilClass, "getOriFreeformScale",
-                        context, false, normal, false, packageName);
-                if (v instanceof Float && ((Float) v) > 0f) scale = (Float) v;
-            } catch (Throwable t) {
-                logFreeform("warn stage=directFreeform getOriFreeformScale error=" + t.getClass().getSimpleName());
-            }
-            try {
-                Object injector = XposedHelpers.callMethod(options, "getActivityOptionsInjector");
-                XposedHelpers.callMethod(injector, "setFreeformScale", scale);
-                XposedHelpers.callMethod(injector, "setNormalFreeForm", normal);
-            } catch (Throwable t) {
-                logFreeform("warn stage=directFreeform injector error=" + t.getClass().getSimpleName());
-            }
-            int mode = XposedHelpers.getIntField(options, "mLaunchWindowingMode");
-            long selectedArea = (long) bounds.width() * (long) bounds.height();
-            double selectedPct = displayArea > 0 ? selectedArea * 100.0 / displayArea : 0.0;
-            logFreeform("builtDirect stage=directFreeform mode=" + mode + " normalFreeform=" + normal
-                    + " boundsSource=" + boundsSource + " bounds=" + bounds.width() + "x" + bounds.height()
-                    + " display=" + displayWidth + "x" + displayHeight + " selectedAreaPct=" + selectedPct
-                    + " rect=[" + bounds.left + "," + bounds.top + "," + bounds.right + "," + bounds.bottom + "]"
-                    + " scale=" + scale + " optionClass=" + options.getClass().getName());
-            return mode == 5 ? options : null;
-        } catch (Throwable t) {
-            logFreeform("error stage=directFreeform exception=" + t.getClass().getName() + ":" + t.getMessage());
-            return null;
+            if (!forceShare && !GlobalWindowPlacement.enabled()) return;
         }
-    }
-
-    private static boolean shouldOpenInFreeForm(Intent intent, String callingPackage, int launchUser) {
-        return shouldOpenInFreeForm(intent, callingPackage, launchUser, true);
-    }
-
-    private static boolean shouldOpenInFreeForm(Intent intent, String callingPackage, int launchUser,
-                                                boolean allowSharePolicy) {
-        if (intent == null) {
-            logFreeform("decide stage=shouldOpen result=false reason=target_unknown targetShape=unknown callerKind="
-                    + FreeformRequestPolicy.callerKind(callingPackage) + " launchUser=" + launchUser);
-            return false;
+        Object safe = XposedHelpers.getObjectField(request, "activityOptions");
+        ActivityOptions original = null;
+        if (safe != null) {
+            if (XposedHelpers.getObjectField(safe, "mCallerOptions") != null) return;
+            original = (ActivityOptions) XposedHelpers.getObjectField(safe, "mOriginalOptions");
+            if (original == null || !implicitWindow(original)
+                    || (int) XposedHelpers.callMethod(original, "getCallerDisplayId") > 0) return;
         }
-        final List<String> fwBlackList = new ArrayList<String>();
-        fwBlackList.add("com.miui.home");
-        fwBlackList.add("com.android.camera");
-        fwBlackList.add("com.android.systemui");
-        ComponentName launchedComponent = intent.getComponent();
-        String pkgName = launchedComponent != null ? launchedComponent.getPackageName() : intent.getPackage();
-        if (pkgName == null) {
-            logFreeform("decide stage=shouldOpen result=false reason=target_unknown targetShape="
-                    + freeformIntentShape(intent) + " callerKind="
-                    + FreeformRequestPolicy.callerKind(callingPackage) + " launchUser=" + launchUser);
-            return false;
+        if (!Boolean.TRUE.equals(XposedHelpers.callStaticMethod(android.util.MiuiMultiWindowUtils.class,
+                "packageSupportFreeform", context, pkg))) return;
+        if (forceShare) reportCapability("share target supported");
+        ActivityOptions options = tile ? null : GlobalWindowPlacement.begin(request, context, user, pkg, forceShare);
+        if (tile || forceShare) {
+            options = android.util.MiuiMultiWindowUtils.getActivityOptions(context, pkg, true, false);
         }
-        if (fwBlackList.contains(pkgName)) return false;
-        boolean pendingNow;
-        synchronized (freeformRequestLock) {
-            pendingNow = pendingFreeformRequest != null;
+        if (options == null || XposedHelpers.getIntField(options, "mLaunchWindowingMode") != 5) return;
+        if (original != null) {
+            XposedHelpers.callStaticMethod(findClass("com.android.server.wm.MiuiFreeformServiceImpl", loader),
+                    "modifyOptionsByFreeFormOptions", original, options);
+        } else {
+            Class<?> safeClass = findClass("com.android.server.wm.SafeActivityOptions", loader);
+            Object result = XposedHelpers.callStaticMethod(safeClass, "fromBundle", options.toBundle(), pid, uid);
+            if (result == null) return;
+            XposedHelpers.setObjectField(request, "activityOptions", result);
         }
-        logFreeform("decide stage=shouldOpen callerKind=" + FreeformRequestPolicy.callerKind(callingPackage)
-                + " launchUser=" + launchUser + " targetKind=" + FreeformRequestPolicy.targetKind(pkgName)
-                + " targetShape=" + freeformIntentShape(intent) + " pending=" + pendingNow);
-        boolean requested = consumeFreeformRequest(intent, callingPackage, launchUser);
-        if (requested || !allowSharePolicy) return requested;
-        final boolean openFwWhenShare = MainModule.mPrefs.getBoolean("system_fw_forcein_actionsend");
-        String compClassName = launchedComponent != null ? launchedComponent.getClassName() : "";
-        boolean shareAllowed = false;
-        if (openFwWhenShare) {
-            boolean whitelist = MainModule.mPrefs.getBoolean("system_fw_forcein_actionsend_in_whitelist");
-            boolean listed = MainModule.mPrefs.getStringSet("system_fw_forcein_actionsend_apps").contains(pkgName);
-            boolean listedAllowed = whitelist ? listed : !listed;
-            if (listedAllowed && "com.miui.packageinstaller".equals(pkgName)
-                    && compClassName.contains("InstallPrepareAlertActivity")) {
-                shareAllowed = true;
-            } else if (listedAllowed && "com.tencent.mm".equals(pkgName) && (
-                    compClassName.contains(".plugin.base.stub.WXEntryActivity")
-                    || compClassName.contains(".plugin.base.stub.WXPayEntryActivity")
-                    || compClassName.contains(".plugin.base.stub.WXCustomSchemeEntryActivity")
-            )) {
-                shareAllowed = true;
-            } else if (listedAllowed && "com.tencent.mobileqq".equals(pkgName) && (
-                    compClassName.contains(".activity.JumpActivity")
-                    || compClassName.contains(".activity.LoginActivity")
-                    || compClassName.contains(".agent.AgentActivity")
-            )) {
-                shareAllowed = true;
-            } else if (Intent.ACTION_SEND.equals(intent.getAction()) && intent.getComponent() != null) {
-                boolean sameApp = pkgName.equals(callingPackage);
-                shareAllowed = ShareWindow.allow(true, whitelist, listed, sameApp,
-                        !sameApp && launchUser >= 0 && !fwBlackList.contains(pkgName));
-            }
+        // The ROM can decline to merge the options (for example, in desktop mode).
+        int appliedMode = XposedHelpers.getIntField(original == null ? options : original, "mLaunchWindowingMode");
+        if (ShareWindow.separateTask(send && !tile, appliedMode)) {
+            // Without a separate task a standard ACTION_SEND inherits the sender's full-screen
+            // window. Do not split result-bearing flows or modify the pre-resolution intent.
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            reportCapability("share native options selected");
         }
-        // The one-shot tile request and share target policy are independent decisions.
-        return requested || shareAllowed;
     }
 
     public static void OpenAppInFreeFormHook(SystemServerStartingParam lpparam) {
@@ -4417,30 +4137,12 @@ public class System {
                                 String component = intent.getStringExtra("component");
                                 String launchAction = intent.getStringExtra("launchAction");
                                 int userId = intent.getIntExtra("userId", -1);
-                                long ttl;
-                                if (component == null) {
-                                    // Legacy notification pendingIntent fallback: package-only and short TTL.
-                                    // It is accepted only from the authenticated shared-UID producer above.
-                                    ttl = FreeformRequestPolicy.ttlFor(false);
-                                    logFreeform("queued stage=receive mode=legacyPackage ttlMs=" + ttl
-                                            + " senderAuth=identitySharedUid senderUid=" + senderUid + " once=true");
-                                } else {
-                                    if (!FreeformRequestPolicy.supportedTarget(pkgName, component)) {
-                                        logFreeform("skip stage=receive reason=payload_not_allowlisted");
-                                        return;
-                                    }
-                                    if (!FreeformRequestPolicy.validComponentUserId(userId)) {
-                                        logFreeform("skip stage=receive reason=invalid_user");
-                                        return;
-                                    }
-                                    ttl = FreeformRequestPolicy.ttlFor(true);
-                                    logFreeform("queued stage=receive mode=component target="
-                                            + FreeformRequestPolicy.targetKind(pkgName) + " userId=" + userId
-                                            + " ttlMs=" + ttl + " senderAuth=identitySharedUid senderUid=" + senderUid
-                                            + " once=true");
-                                }
+                                if (!MainModule.mPrefs.getBoolean("system_cc_freeform_when_longclick")
+                                        || !FreeformRequestPolicy.supportedTarget(pkgName, component)
+                                        || !FreeformRequestPolicy.validComponentUserId(userId)) return;
+                                long ttl = FreeformRequestPolicy.ttlFor(true);
                                 FreeformRequest request = new FreeformRequest(pkgName, component,
-                                        component == null ? null : launchAction, userId,
+                                        launchAction, userId,
                                         android.os.SystemClock.uptimeMillis() + ttl);
                                 synchronized (freeformRequestLock) {
                                     pendingFreeformRequest = request;
@@ -4460,130 +4162,25 @@ public class System {
         });
         logFreeform("hook ATMS.onSystemReady=" + receiverHooked);
 
-        boolean securityHooked = ModuleHelper.findAndHookMethodSilently(
-                "com.miui.server.SecurityManagerService$LocalService", loader, "checkGameBoosterPayPassAsUser",
-                String.class, Intent.class, int.class, String.class, new MethodHook() {
-            @Override
-            protected void after(MethodHookParam param) throws Throwable {
-                Intent hookedIntent = param.getArgs().length > 1 && param.getArgs()[1] instanceof Intent
-                        ? (Intent) param.getArgs()[1] : null;
-                int hookedUser = param.getArgs().length > 2 && param.getArgs()[2] instanceof Integer
-                        ? (Integer) param.getArgs()[2] : -1;
-                String hookedKind = "unknown";
-                if (hookedIntent != null) {
-                    ComponentName c = hookedIntent.getComponent();
-                    String p = c != null ? c.getPackageName() : hookedIntent.getPackage();
-                    if (p != null) hookedKind = FreeformRequestPolicy.targetKind(p);
-                }
-                boolean nativeResult = param.getResult() instanceof Boolean && (Boolean) param.getResult();
-                logFreeform("enter stage=securityCheck callerKind="
-                        + FreeformRequestPolicy.callerKind(freeformCallingPackage) + " launchUser=" + hookedUser
-                        + " targetKind=" + hookedKind + " targetShape=" + freeformIntentShape(hookedIntent)
-                        + " nativeResult=" + nativeResult);
-                if (freeformCallingPackage == null || "SkipCheck".equals(freeformCallingPackage)) {
-                    logFreeform("skip stage=securityCheck reason=caller_empty_or_skip");
-                    return;
-                }
-                if (!"com.miui.packageinstaller".equals(freeformCallingPackage) && freeformCallingPackage.equals(param.getArgs()[0])) {
-                    logFreeform("skip stage=securityCheck reason=caller_equals_targetPackage");
-                    return;
-                }
-                boolean openInFw = (boolean) param.getResult();
-                if (!openInFw) {
-                    openInFw = shouldOpenInFreeForm(hookedIntent, freeformCallingPackage, hookedUser);
-                } else {
-                    discardMatchingFreeformRequest(hookedIntent, freeformCallingPackage, hookedUser);
-                }
-//                XposedHelpers.log("actInfo: " + openInFw + " - " + param.getArgs()[0] +  " - " + freeformCallingPackage + " | " + param.getArgs()[1]);
-                param.setResult(openInFw);
-            }
-        });
-        logFreeform("hook SecurityManagerService$LocalService.checkGameBoosterPayPassAsUser=" + securityHooked
-                + " signature=String,Intent,int,String");
-
-        boolean freeformHooked = ModuleHelper.hookAllMethodsSilently(
-                "com.android.server.wm.MiuiFreeformServiceImpl", loader, "checkStartActivityByFreeForm", new MethodHook() {
-            @Override
-            protected void before(MethodHookParam param) throws Throwable {
-                Object[] hookArgs = param.getArgs();
-                // Actual descriptor: (IApplicationThread, ActivityInfo, Intent, String, boolean, int,
-                // String, SafeActivityOptions, ActivityRecord, ActivityTaskSupervisor, int, int).
-                Intent hookedIntent = hookArgs.length > 2 && hookArgs[2] instanceof Intent
-                        ? (Intent) hookArgs[2] : null;
-                String hookedKind = "unknown";
-                if (hookedIntent != null) {
-                    ComponentName c = hookedIntent.getComponent();
-                    String p = c != null ? c.getPackageName() : hookedIntent.getPackage();
-                    if (p != null) hookedKind = FreeformRequestPolicy.targetKind(p);
-                }
-                boolean callerPresent = hookArgs.length > 6 && hookArgs[6] instanceof String;
-                String rawCaller = callerPresent ? (String) hookArgs[6] : null;
-                String callerKind = FreeformRequestPolicy.callerKind(rawCaller);
-                boolean pendingNow = hasPendingFreeformRequest();
-                if (pendingNow || !"unsupported".equals(hookedKind)) {
-                    logFreeform("enter stage=freeformCheck callerKind=" + callerKind
-                            + " targetKind=" + hookedKind + " targetShape=" + freeformIntentShape(hookedIntent)
-                            + " pending=" + pendingNow + " callerPresent=" + callerPresent
-                            + " argsLen=" + hookArgs.length + " argTypes=[" + freeformArgTypes(hookArgs) + "]");
-                }
-                if ("systemui".equals(callerKind)) {
-                    // Real method returns the original options immediately when the calling process is
-                    // com.android.systemui, before it ever calls SecurityManagerInternal. Decide here
-                    // and return real freeform SafeActivityOptions instead of trying to steer that bypass.
-                    int launchUser = freeformLaunchUser(hookArgs.length > 1 ? hookArgs[1] : null);
-                    boolean requested = false;
-                    if (pendingNow) {
-                        requested = shouldOpenInFreeForm(hookedIntent, rawCaller, launchUser, false);
-                    } else {
-                        logFreeform("decide stage=freeformCheck requested=false pending=false targetShape="
-                                + freeformIntentShape(hookedIntent));
-                    }
-                    if (requested) {
-                        ComponentName c = hookedIntent == null ? null : hookedIntent.getComponent();
-                        String targetPkg = c != null ? c.getPackageName()
-                                : (hookedIntent == null ? null : hookedIntent.getPackage());
-                        logFreeform("override stage=freeformCheck requested=true launchUser=" + launchUser
-                                + " targetKind=" + FreeformRequestPolicy.targetKind(targetPkg)
-                                + " buildFreeform=true nativeEarlyReturnSuppressed=true");
-                        Object safeOptions = buildFreeformSafeOptions(param.getThisObject(), hookArgs,
-                                targetPkg, loader);
-                        if (safeOptions != null) {
-                            param.returnAndSkip(safeOptions);
-                            logFreeform("override returned stage=freeformCheck resultType="
-                                    + safeOptions.getClass().getName() + " requested=true once=true");
-                            return;
-                        }
-                        logFreeform("error stage=freeformCheck reason=build_options_failed fallback=nativeOriginal");
-                    } else {
-                        logFreeform("native stage=freeformCheck action=keepSystemUiEarlyReturn requested=false"
-                                + " pendingAfter=" + hasPendingFreeformRequest());
-                    }
-                    freeformCallingPackage = "SkipCheck";
-                    return;
-                }
-                if (param.getArgs()[1] != null) {
-                    Object safeOptions = param.getArgs()[7];
-                    if (safeOptions != null) {
-                        ActivityOptions ao = (ActivityOptions) XposedHelpers.getObjectField(safeOptions, "mOriginalOptions");
-                        if (ao != null && XposedHelpers.getIntField(ao, "mLaunchWindowingMode") == 5) {
-                            freeformCallingPackage = "SkipCheck";
-                            logFreeform("skip stage=freeformCheck reason=originalOptionsAlreadyFreeform");
-                            return;
+        // Per-invocation arguments keep ordinary starts, notifications and concurrent shares isolated.
+        boolean resolveHook = ModuleHelper.findAndHookMethodSilently("com.android.server.wm.ActivityStarter$Request",
+                loader, "resolveActivity", "com.android.server.wm.ActivityTaskSupervisor", new MethodHook() {
+                    @Override
+                    protected void after(MethodHookParam param) {
+                        try {
+                            applyWindowRequest(param, loader);
+                        } catch (Throwable failure) {
+                            reportCapability("window request unavailable " + failure.getClass().getSimpleName());
                         }
                     }
-                    freeformCallingPackage = rawCaller;
-                }
-            }
-        });
-        logFreeform("hook MiuiFreeformServiceImpl.checkStartActivityByFreeForm=" + freeformHooked
-                + " intentArgIndex=2 callerArgIndex=6 safeOptionsArgIndex=7 dispatcherArgIndex=9"
-                + " systemUiEarlyReturnOverride=true");
+                });
+        reportCapability("window request hook=" + resolveHook);
     }
 
     public static void MultiWindowPlusHook(SystemServerStartingParam lpparam) {
         // Keep the system split/resize restriction lists intact. Per-task eligibility is
         // decided by the launcher menu hook below, with native capability as the authority.
-        android.util.Log.e("ButianMultiWindow", "ButianMultiWindow nativeOnly=true addsCapability="
+        if (name.monwf.customiuizer.BuildConfig.DEBUG) android.util.Log.d("ButianMultiWindow", "ButianMultiWindow nativeOnly=true addsCapability="
                 + SplitRoute.ADDS_CAPABILITY + " systemListsUntouched=true");
     }
 
@@ -4591,9 +4188,55 @@ public class System {
         if (!lpparam.getPackageName().equals("com.miui.home")) return;
         ClassLoader loader = lpparam.getClassLoader();
         String menuClass = "com.miui.home.recents.views.RecentMenuView";
+        String taskClass = "com.android.systemui.shared.recents.model.Task";
+        // The ROM posts only a Boolean to the menu. By delivery time the same view can
+        // represent another task. Re-query the ROM with the current task, user and component.
+        Method smallWindow = findMethodExactIfExists("com.miui.home.launcher.RecentsAndFSGestureUtils",
+                loader, "canTaskEnterSmallWindow", Context.class, taskClass, String.class, int.class, int.class);
+        if (smallWindow != null) {
+            ModuleHelper.findAndHookMethodSilently(menuClass, loader,
+                    "lambda$updateMenuItemSmallWindowEnable$6", Boolean.class, new MethodHook() {
+                        @Override protected void before(MethodHookParam param) {
+                            if (!MainModule.mPrefs.getBoolean("system_fw_splitscreen", false)) return;
+                            Object menu = param.getThisObject();
+                            if (!menuBoundToCurrentTask(menu)) {
+                                param.returnAndSkip(null);
+                                return;
+                            }
+                            Boolean allowed = currentSmallWindowSupport(menu, smallWindow);
+                            if (allowed != null) param.getArgs()[0] = allowed;
+                        }
+                    });
+            ModuleHelper.findAndHookMethodSilently(menuClass, loader, "clickSmallWindowButton",
+                    taskClass, String.class, new MethodHook() {
+                        @Override protected void before(MethodHookParam param) {
+                            if (!MainModule.mPrefs.getBoolean("system_fw_splitscreen", false)) return;
+                            Object menu = param.getThisObject();
+                            if (!menuBoundToCurrentTask(menu)
+                                    || param.getArgs()[0] != ModuleHelper.getObjectFieldSilently(menu, "mTask")
+                                    || Boolean.FALSE.equals(currentSmallWindowSupport(menu, smallWindow))) {
+                                param.returnAndSkip(null);
+                            }
+                        }
+                    });
+        }
+        // Native capability-change callbacks only refresh the background and positions.
+        // Re-evaluate both buttons for the still visible menu using the native rules.
+        for (String event : new String[]{"IsSupportMultiWindowChangedEvent", "IsSupportSmallWindowChangedEvent"}) {
+            ModuleHelper.findAndHookMethodSilently(menuClass, loader, "onMessageEvent",
+                    "com.miui.home.recents.messages." + event, new MethodHook() {
+                        @Override protected void after(MethodHookParam param) {
+                            if (!MainModule.mPrefs.getBoolean("system_fw_splitscreen", false)) return;
+                            Object menu = param.getThisObject();
+                            if (!menuBoundToCurrentTask(menu)) return;
+                            refreshWindowButtons(menu, loader, smallWindow);
+                        }
+                    });
+        }
         boolean supportHooked = ModuleHelper.findAndHookMethodSilently(menuClass, loader, "isSupportMultiWindow", new MethodHook() {
             @Override
             protected void after(final MethodHookParam param) {
+                if (!MainModule.mPrefs.getBoolean("system_fw_splitscreen", false)) return;
                 boolean nativeSupported = Boolean.TRUE.equals(param.getResult());
                 param.setResult(SplitRoute.offer(
                         MainModule.mPrefs.getBoolean("system_fw_splitscreen", false),
@@ -4604,18 +4247,53 @@ public class System {
                 View.class, String.class, new MethodHook() {
                     @Override
                     protected void before(final MethodHookParam param) {
-                        if (!SplitRoute.offer(MainModule.mPrefs.getBoolean("system_fw_splitscreen", false),
-                                true, menuBoundToCurrentTask(param.getThisObject()))) {
+                        if (!MainModule.mPrefs.getBoolean("system_fw_splitscreen", false)) return;
+                        Object menu = param.getThisObject();
+                        boolean current = menuBoundToCurrentTask(menu);
+                        boolean supported = current && Boolean.TRUE.equals(
+                                ModuleHelper.callMethodSilently(menu, "isSupportMultiWindow"));
+                        if (!SplitRoute.offer(true, supported, current)) {
                             param.returnAndSkip(null);
                         }
                     }
                 });
         try {
-            android.util.Log.e("ButianMultiWindow", "ButianMultiWindow gateOnly=true addsCapability="
+            if (name.monwf.customiuizer.BuildConfig.DEBUG) android.util.Log.d("ButianMultiWindow", "ButianMultiWindow gateOnly=true addsCapability="
                     + SplitRoute.ADDS_CAPABILITY + " supportHook=" + supportHooked + " clickHook=" + clickHooked
                     + " nativeAuthority=true");
         } catch (Throwable ignored) {
         }
+    }
+
+    private static Boolean currentSmallWindowSupport(Object menu, Method check) {
+        if (check == null || !(menu instanceof View view)) return null;
+        try {
+            Object task = XposedHelpers.getObjectField(menu, "mTask");
+            Object key = XposedHelpers.getObjectField(task, "key");
+            ComponentName component = (ComponentName) XposedHelpers.callMethod(key, "getComponent");
+            if (component == null) return false;
+            return (Boolean) check.invoke(null, view.getContext(), task, component.getPackageName(),
+                    XposedHelpers.getIntField(key, "id"), XposedHelpers.getIntField(key, "userId"));
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void refreshWindowButtons(Object menu, ClassLoader loader, Method smallWindow) {
+        Boolean allowed = currentSmallWindowSupport(menu, smallWindow);
+        if (allowed != null) ModuleHelper.callMethodSilently(menu, "setMenuItemSmallWindowEnable", allowed);
+        Object split = ModuleHelper.callMethodSilently(menu, "isSupportMultiWindow");
+        Object button = ModuleHelper.getObjectFieldSilently(menu, "mMenuItemMultiWindow");
+        if (!(split instanceof Boolean enabled) || !(button instanceof ImageView icon)
+                || icon.isEnabled() == enabled || !menuBoundToCurrentTask(menu)) return;
+        try {
+            int label = XposedHelpers.getStaticIntField(findClass("com.miui.home.app.R$string", loader),
+                    enabled ? "accessibility_menu_item_split_enable" : "accessibility_menu_item_split_disable");
+            CharSequence description = icon.getResources().getText(label);
+            icon.setEnabled(enabled);
+            icon.setImageAlpha(enabled ? 255 : 80);
+            icon.setContentDescription(description);
+        } catch (Throwable ignored) { /* Keep the ROM appearance on incompatible launchers. */ }
     }
 
     private static boolean menuBoundToCurrentTask(Object menu) {
@@ -4625,7 +4303,8 @@ public class System {
         if (task == null || task == ModuleHelper.NOT_EXIST_SYMBOL
                 || taskView == null || taskView == ModuleHelper.NOT_EXIST_SYMBOL) return false;
         Object boundTask = ModuleHelper.callMethodSilently(taskView, "getTask");
-        return boundTask == task;
+        return SplitRoute.bound(Boolean.TRUE.equals(ModuleHelper.getObjectFieldSilently(menu, "mIsShowing")),
+                task, boundTask);
     }
 
     public static void MinimalNotificationViewHook(PackageReadyParam lpparam) {

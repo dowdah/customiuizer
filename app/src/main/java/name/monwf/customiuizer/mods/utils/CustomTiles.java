@@ -12,6 +12,11 @@ public final class CustomTiles {
 
     private CustomTiles() {}
 
+    /** MIUI FloatingWindowManager accepts "1" and "ms"; the latter is not an integer. */
+    public static boolean timeVisible(String value) {
+        return "1".equals(value) || "ms".equals(value);
+    }
+
     public static List<String> split(String csv) {
         ArrayList<String> result = new ArrayList<>();
         if (csv == null) return result;
@@ -31,13 +36,17 @@ public final class CustomTiles {
     }
 
     public static List<String> merge(List<String> stock, boolean fiveG, boolean fps, boolean time) {
+        return mergeEnabled(stock, enabledKeys(fiveG, fps, time));
+    }
+
+    public static List<String> mergeEnabled(List<String> stock, List<String> enabled) {
         LinkedHashSet<String> result = new LinkedHashSet<>();
         if (stock != null) {
             for (String spec : stock) {
                 if (spec != null && !spec.isBlank()) result.add(spec);
             }
         }
-        result.addAll(enabledKeys(fiveG, fps, time));
+        result.addAll(enabled);
         return new ArrayList<>(result);
     }
 }

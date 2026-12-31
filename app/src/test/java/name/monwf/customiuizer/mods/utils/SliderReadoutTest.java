@@ -48,4 +48,12 @@ public class SliderReadoutTest {
         assertEquals(Integer.valueOf(100), SliderReadout.activePercent(true, true, 2000, range));
         assertNull(SliderReadout.activePercent(true, true, 500, () -> 0));
     }
+
+    @Test
+    public void marginStartsBelowTheStatusAreaWithoutDoubleInsets() {
+        assertEquals(140, SliderReadout.topMargin(0, 3f, 140, 0));
+        assertEquals(218, SliderReadout.topMargin(26, 3f, 140, 0));
+        assertEquals(150, SliderReadout.topMargin(50, 3f, 140, 140));
+        assertEquals(150, SliderReadout.topMargin(51, 3f, 0, 0));
+    }
 }

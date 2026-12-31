@@ -15,8 +15,7 @@ import android.graphics.Shader;
 import android.graphics.drawable.ShapeDrawable;
 import android.graphics.drawable.shapes.RectShape;
 import android.graphics.drawable.shapes.RoundRectShape;
-import android.os.Handler;
-import android.os.Looper;
+import android.os.PowerManager;
 import android.util.AttributeSet;
 import android.view.Gravity;
 import android.view.View;
@@ -65,6 +64,33 @@ public class BatteryIndicator extends androidx.appcompat.widget.AppCompatImageVi
     private Object mStatusBar = null;
     private BroadcastReceiver mReceiver = null;
     private boolean mReceiverRegistered = false;
+    private boolean initialized;
+    private final ModuleHelper.PreferenceObserver observer = key -> {
+        if (key != null && key.startsWith("pref_key_system_batteryindicator")) {
+            post(() -> { if (isAttachedToWindow() && !mTesting) refreshLayout(); });
+        }
+    };
+
+    public boolean onShade() { return mExpanded || mOnKeyguard; }
+
+    public void refreshLayout() {
+        updateParameters();
+        update();
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        if (initialized) bindReceiver();
+    }
+
+    @Override
+    public void onVisibilityAggregated(boolean visible) {
+        super.onVisibilityAggregated(visible);
+        if (!visible) setSweepActive(false);
+        else if (initialized) postUpdate();
+    }
+
 
     private final Runnable mSweepRunnable = new Runnable() {
         @Override
@@ -92,6 +118,7 @@ public class BatteryIndicator extends androidx.appcompat.widget.AppCompatImageVi
 
     @Override
     protected void onDetachedFromWindow() {
+        ModuleHelper.removePreferenceObserver(observer);
         setSweepActive(false);
         removeCallbacks(mSweepRunnable);
         removeCallbacks(step);
@@ -114,7 +141,7 @@ public class BatteryIndicator extends androidx.appcompat.widget.AppCompatImageVi
         int displayPadding = Math.round(mPadding / 100f * mDisplayWidth);
         int filledWidth = Math.round((mDisplayWidth - displayPadding * 2) * level / 100f);
         if (filledWidth <= 0) return;
-        float left = mCentered ? (getWidth() - filledWidth) / 2f : getPaddingLeft() + displayPadding;
+        float left = mCentered ? (getWidth() - filledWidth) / 2f : displayPadding;
         float right = left + filledWidth;
         float band = Math.max(24f, filledWidth * 0.28f);
         float centerX = left - band + mSweepPhase * (filledWidth + band * 2);
@@ -157,23 +184,17 @@ public class BatteryIndicator extends androidx.appcompat.widget.AppCompatImageVi
             XposedHelpers.log(t);
         }
 
-        updateParameters();
-        ModuleHelper.observePreferenceChange(new ModuleHelper.PreferenceObserver() {
-            public void onChange(String key) {
-                try {
-                    if (!mTesting && key.contains("pref_key_system_batteryindicator")) {
-                        var mHandler = new Handler(Looper.getMainLooper());
-                        mHandler.post(() -> {
-                            updateParameters();
-                            update();
-                        });
-                    }
-                } catch (Throwable t) {
-                    XposedHelpers.log(t);
-                }
-            }
-        });
+        initialized = true;
+        refreshLayout();
+        if (isAttachedToWindow()) bindReceiver();
+    }
+
+    private void bindReceiver() {
+        if (mReceiverRegistered) return;
+        ModuleHelper.observePreferenceChange(observer);
         IntentFilter intentFilter = new IntentFilter();
+        intentFilter.addAction(Intent.ACTION_SCREEN_OFF);
+        intentFilter.addAction(Intent.ACTION_SCREEN_ON);
         intentFilter.addAction(Helpers.modulePkg + ".mods.BatteryIndicatorTest");
         if (MainModule.mPrefs.getBoolean("system_hidestatusbar_whenscreenshot")) {
             intentFilter.addAction("miui.intent.TAKE_SCREENSHOT");
@@ -181,7 +202,11 @@ public class BatteryIndicator extends androidx.appcompat.widget.AppCompatImageVi
         mReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
-                if ("miui.intent.TAKE_SCREENSHOT".equals(intent.getAction())) {
+                if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+                    setSweepActive(false);
+                } else if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
+                    postUpdate();
+                } else if ("miui.intent.TAKE_SCREENSHOT".equals(intent.getAction())) {
                     boolean finished = intent.getBooleanExtra("IsFinished", true);
                     BatteryIndicator bi = BatteryIndicator.this;
                     bi.updateScreenShotState(!finished);
@@ -477,8 +502,10 @@ public class BatteryIndicator extends androidx.appcompat.widget.AppCompatImageVi
                 shape.setIntrinsicWidth(mWidth + (mCentered ? 0 : (mDisplayPadding == 0 ? shadowPadding : 0)));
             }
 
-            boolean visible = getVisibility() == View.VISIBLE && mVisibility == View.VISIBLE && !mScreenshot;
-            boolean animationAllowed = mChargingAnimation && !mTesting;
+            PowerManager power = getContext().getSystemService(PowerManager.class);
+            boolean visible = isAttachedToWindow() && isShown() && getWindowVisibility() == VISIBLE
+                    && mVisibility == VISIBLE && !mScreenshot && power != null && power.isInteractive();
+            boolean animationAllowed = mChargingAnimation && !mTesting && android.animation.ValueAnimator.areAnimatorsEnabled();
             setSweepActive(BatteryBarState.animate(animationAllowed, mIsBeingCharged, mCharged, visible));
             invalidate();
         } catch (Throwable t) {

@@ -76,6 +76,7 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
                 if (key == null || isFeatureKey(key)) worker.execute(() -> schedule(BATCH_DELAY_MS));
             };
     private XposedService service;
+    private long serviceGeneration;
     private ScheduledFuture<?> pending;
 
     public PreferenceSync(SharedPreferences local) {
@@ -116,35 +117,48 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
                 publishScope(scopeTracker.snapshot());
                 return;
             }
-            readScope(scopeTracker.generation());
+            readScope(serviceGeneration);
         });
     }
 
     @Override
     public void onServiceBind(XposedService bound) {
-        worker.execute(() -> {
-            service = bound;
-            AppHelper.moduleActive = true;
-            long binding = scopeTracker.bind();
-            publishScope(scopeTracker.snapshot());
-            schedule(0);
-            readScope(binding);
-        });
+        synchronized (scopeTracker) {
+            long binding = scopeTracker.bind(bound);
+            invalidateScope();
+            worker.execute(() -> {
+                if (binding != scopeTracker.generation()) return;
+                service = bound;
+                serviceGeneration = binding;
+                AppHelper.moduleActive = true;
+                schedule(0);
+                readScope(binding);
+            });
+        }
     }
 
     @Override
     public void onServiceDied(XposedService dead) {
-        worker.execute(() -> {
-            if (service != dead) return;
-            service = null;
-            AppHelper.moduleActive = false;
-            scopeTracker.disconnect();
-            publishScope(scopeTracker.snapshot());
-            schedule(0);
-        });
+        synchronized (scopeTracker) {
+            if (!scopeTracker.disconnect(dead)) return;
+            invalidateScope();
+            worker.execute(() -> {
+                service = null;
+                AppHelper.moduleActive = false;
+                schedule(0);
+            });
+        }
+    }
+
+    // Callback thread: do not read preferences, IME settings or Binder here.
+    private void invalidateScope() {
+        ScopeAudit.Snapshot unknown = scopeTracker.snapshot();
+        scope.postValue(unknown);
+        scopeState.postValue(new ScopeState(unknown, Map.of(), null, Set.of()));
     }
 
     private void readScope(long generation) {
+        if (generation != scopeTracker.generation()) return;
         Map<String, Object> effective = ScopeAudit.effectivePreferences(local.getAll());
         String ime = currentIme();
         ScopeAudit.Snapshot next;
@@ -160,7 +174,7 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
             AppHelper.log("PreferenceSync", "scope: " + e.getClass().getSimpleName() + ": " + e.getMessage());
             next = scopeTracker.unknown(generation);
         }
-        publishScope(next, effective, ime);
+        if (next.generation() == generation) publishScope(next, effective, ime);
     }
 
     private void publishScope(ScopeAudit.Snapshot snapshot) {
@@ -169,8 +183,11 @@ public final class PreferenceSync implements XposedServiceHelper.OnServiceListen
 
     private void publishScope(ScopeAudit.Snapshot snapshot, Map<String, Object> effective, String ime) {
         ScopeState state = new ScopeState(snapshot, effective, ime, ScopeAudit.unresolved(effective, ime));
-        scope.postValue(snapshot);
-        scopeState.postValue(state);
+        synchronized (scopeTracker) {
+            if (snapshot != scopeTracker.snapshot()) return;
+            scope.postValue(snapshot);
+            scopeState.postValue(state);
+        }
     }
 
     static Set<String> copyScope(List<String> raw) {

@@ -28,4 +28,13 @@ public class VolumeKeyTest {
         assertTrue(VolumeKey.media(false, true, false, 85));
         assertTrue(VolumeKey.media(false, true, false, 88));
     }
+
+    @Test
+    public void pauseMustActuallyExistAndBeRecent() {
+        assertFalse(VolumeKey.recentlyPaused(700000, 0));
+        assertFalse(VolumeKey.recentlyPaused(700000, 700001));
+        assertFalse(VolumeKey.recentlyPaused(700000, 100000));
+        assertTrue(VolumeKey.recentlyPaused(700000, 100001));
+        assertFalse(VolumeKey.media(false, true, false, 86));
+    }
 }

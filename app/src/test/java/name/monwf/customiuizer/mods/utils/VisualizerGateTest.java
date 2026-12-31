@@ -22,4 +22,13 @@ public class VisualizerGateTest {
         assertFalse(VisualizerGate.active(true, true, true, true, false));
         assertFalse(VisualizerGate.active(true, true, false, true, true));
     }
+
+    @Test
+    public void changingDrawerAndCustomLockVisibilityClosesCapture() {
+        assertTrue(VisualizerGate.surface(true, false, false, false, true, true));
+        assertFalse(VisualizerGate.surface(true, false, false, false, true, false));
+        assertFalse(VisualizerGate.surface(false, true, false, true, true, true));
+        assertFalse(VisualizerGate.surface(true, true, true, false, true, true));
+        assertTrue(VisualizerGate.surface(true, true, true, true, false, false));
+    }
 }

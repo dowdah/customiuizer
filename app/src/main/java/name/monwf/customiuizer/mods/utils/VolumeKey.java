@@ -10,7 +10,11 @@ public final class VolumeKey {
         return reverse ? -direction : direction;
     }
 
+    public static boolean recentlyPaused(long now, long pausedAt) {
+        return pausedAt > 0 && now >= pausedAt && now - pausedAt < 600000L;
+    }
+
     public static boolean media(boolean interactive, boolean allowed, boolean chord, int action) {
-        return !interactive && allowed && !chord && action != 0;
+        return !interactive && allowed && !chord && (action == 85 || action == 87 || action == 88);
     }
 }

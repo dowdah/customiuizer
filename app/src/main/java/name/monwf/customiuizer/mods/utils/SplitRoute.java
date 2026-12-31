@@ -9,6 +9,10 @@ public final class SplitRoute {
 
     private SplitRoute() {}
 
+    public static boolean bound(boolean showing, Object menuTask, Object viewTask) {
+        return showing && menuTask != null && menuTask == viewTask;
+    }
+
     public static boolean offer(boolean enabled, boolean supported, boolean currentTask) {
         return enabled && supported && currentTask;
     }

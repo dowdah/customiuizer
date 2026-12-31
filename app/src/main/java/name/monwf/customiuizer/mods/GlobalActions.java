@@ -955,8 +955,8 @@ public class GlobalActions {
         boolean isAllowed = isMusicActive || isMusicActiveRemotely;
         if (!isAllowed) {
             long mCurrentTime = currentTimeMillis();
-            long mLastPauseTime = Settings.System.getLong(mContext.getContentResolver(), "last_music_paused_time", mCurrentTime);
-            if (mCurrentTime - mLastPauseTime < 10 * 60 * 1000) isAllowed = true;
+            long mLastPauseTime = Settings.System.getLong(mContext.getContentResolver(), "last_music_paused_time", 0L);
+            isAllowed = name.monwf.customiuizer.mods.utils.VolumeKey.recentlyPaused(mCurrentTime, mLastPauseTime);
         }
         return isAllowed;
     }

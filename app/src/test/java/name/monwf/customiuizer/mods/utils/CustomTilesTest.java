@@ -31,4 +31,26 @@ public class CustomTilesTest {
         assertEquals(List.of("wifi", "custom_5G", "custom_floatingtime"),
                 CustomTiles.merge(CustomTiles.split("wifi"), true, false, true));
     }
+
+    @Test
+    public void catalogAndLiveListUseIdenticalOptIns() {
+        for (int mask = 0; mask < 8; mask++) {
+            var keys = CustomTiles.enabledKeys((mask & 1) != 0, (mask & 2) != 0, (mask & 4) != 0);
+            var list = CustomTiles.mergeEnabled(List.of("wifi", "nfc"), keys);
+            assertEquals((mask & 1) != 0, list.contains(CustomTiles.FIVE_G));
+            assertEquals((mask & 2) != 0, list.contains(CustomTiles.FPS));
+            assertEquals((mask & 4) != 0, list.contains(CustomTiles.FLOATING_TIME));
+            assertEquals(List.of("wifi", "nfc"), list.subList(0, 2));
+            assertEquals(list, CustomTiles.mergeEnabled(list, keys));
+        }
+    }
+
+    @Test
+    public void clockReadsBothNativeFormatsWithoutChangingThem() {
+        assertEquals(true, CustomTiles.timeVisible("1"));
+        assertEquals(true, CustomTiles.timeVisible("ms"));
+        assertEquals(false, CustomTiles.timeVisible(null));
+        assertEquals(false, CustomTiles.timeVisible("0"));
+        assertEquals(false, CustomTiles.timeVisible("2"));
+    }
 }

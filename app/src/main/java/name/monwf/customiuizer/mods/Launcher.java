@@ -294,7 +294,7 @@ public class Launcher {
                 || Boolean.TRUE.equals(ModuleHelper.callMethodSilently(workspace, "isInQuickEditingMode"))) return true;
         Object launcher = ModuleHelper.getObjectFieldSilently(workspace, "mLauncher");
         return launcher != null && launcher != ModuleHelper.NOT_EXIST_SYMBOL
-                && (Boolean.TRUE.equals(ModuleHelper.callMethodSilently(launcher, "isFolderOpened"))
+                && (Boolean.TRUE.equals(launcherNoArgs(launcher, "isFolderOpened"))
                 || Boolean.TRUE.equals(ModuleHelper.callMethodSilently(launcher, "isFolderAnimating")));
     }
 
@@ -497,13 +497,48 @@ public class Launcher {
         });
     }
 
+    // Best-match reflection enumerates every BaseLauncher return type, including
+    // NewHomeView which this ROM does not ship. Resolve only the requested signature.
+    private static Object launcherNoArgs(Object receiver, String name) {
+        if (receiver == null || receiver == ModuleHelper.NOT_EXIST_SYMBOL) return null;
+        try {
+            for (Class<?> type = receiver.getClass(); type != null; type = type.getSuperclass()) {
+                Method method = XposedHelpers.findMethodExactIfExists(type, name);
+                if (method != null) return method.invoke(receiver);
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            // The missing feature must not disrupt the launcher gesture.
+        }
+        return null;
+    }
+
+    private static void closeSourceFolder(Object launcher) {
+        if (MainModule.mPrefs.getStringAsInt("launcher_closefolders", 1) != 2) return;
+        if (Boolean.TRUE.equals(launcherNoArgs(launcher, "isFolderOpened"))) {
+            launcherNoArgs(launcher, "closeFolder");
+        }
+    }
+
     public static void CloseFolderOnLaunchHook(PackageReadyParam lpparam) {
-        ModuleHelper.findAndHookMethod("com.miui.home.launcher.Launcher", lpparam.getClassLoader(), "launch", "com.miui.home.launcher.ShortcutInfo", View.class, new MethodHook() {
+        ClassLoader loader = lpparam.getClassLoader();
+        // BaseLauncher.launch also returns early during recents animation. Only the normal
+        // path reaches openActivity. Check the clicked item, not a previous launch flag.
+        boolean installed = ModuleHelper.findAndHookMethodSilently(BASE_LAUNCHER_CLASS, loader, "openActivity",
+                Intent.class, View.class, new MethodHook() {
             @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                if (MainModule.mPrefs.getStringAsInt("launcher_closefolders", 1) != 2) return;
-                boolean mHasLaunchedAppFromFolder = XposedHelpers.getBooleanField(param.getThisObject(), "mHasLaunchedAppFromFolder");
-                if (mHasLaunchedAppFromFolder) XposedHelpers.callMethod(param.getThisObject(), "closeFolder");
+            protected void after(MethodHookParam param) {
+                if (!(param.getArgs()[1] instanceof View view) || view.getTag() == null) return;
+                if (Boolean.TRUE.equals(launcherNoArgs(view.getTag(), "isInFolder"))) {
+                    closeSourceFolder(param.getThisObject());
+                }
+            }
+        });
+        if (!installed) ModuleHelper.findAndHookMethodSilently("com.miui.home.launcher.Launcher", loader,
+                "launch", "com.miui.home.launcher.ShortcutInfo", View.class, new MethodHook() {
+            @Override
+            protected void after(MethodHookParam param) {
+                if (Boolean.TRUE.equals(ModuleHelper.getObjectFieldSilently(param.getThisObject(),
+                        "mHasLaunchedAppFromFolder"))) closeSourceFolder(param.getThisObject());
             }
         });
     }
@@ -681,25 +716,25 @@ public class Launcher {
 
     public static void HideSeekPointsHook(PackageReadyParam lpparam) {
         ClassLoader loader = lpparam.getClassLoader();
+        // Leave the ROM's delayed refresh, all-apps arrow and capsule untouched.
+        // Only change visibility requests for page dots, including the delayed idle update.
         boolean modern = ModuleHelper.findAndHookMethodSilently(
                 "com.miui.home.launcher.pageindicators.LauncherIndicator", loader,
-                "refreshIndicator", boolean.class, boolean.class, new MethodHook() {
+                "animateIndicator", View.class, boolean.class, boolean.class, new MethodHook() {
                     @Override
                     protected void before(MethodHookParam param) {
-                        if (!MainModule.mPrefs.getBoolean("launcher_hideseekpoints")) return;
-                        try {
-                            Object indicators = XposedHelpers.getObjectField(param.getThisObject(), "mIndicators");
-                            if (indicators instanceof List<?> list) {
-                                for (Object item : list) {
-                                    if (item instanceof View view) {
-                                        view.animate().cancel();
-                                        view.setVisibility(View.GONE);
-                                    }
-                                }
-                            }
-                            param.returnAndSkip(null);
-                        } catch (Throwable t) {
-                            XposedHelpers.log("Modern indicator hide: " + t.getClass().getSimpleName());
+                        if (!MainModule.mPrefs.getBoolean("launcher_hideseekpoints")
+                                || !Boolean.TRUE.equals(param.getArgs()[1])) return;
+                        Object owner = param.getThisObject();
+                        if (!(owner instanceof View indicator) || !indicator.isAttachedToWindow()) return;
+                        if (param.getArgs()[0] != ModuleHelper.getObjectFieldSilently(owner, "mScreenIndicator")) return;
+                        Object launcher = ModuleHelper.getObjectFieldSilently(owner, "mLauncher");
+                        if (launcher == null || launcher == ModuleHelper.NOT_EXIST_SYMBOL) return;
+                        Object editing = launcherNoArgs(launcher, "isInEditing");
+                        Object scrolling = launcherNoArgs(owner, "isScreenViewScrolling");
+                        if (editing instanceof Boolean edit && scrolling instanceof Boolean moving) {
+                            param.getArgs()[1] = WorkspaceSpacing.dots(edit, moving,
+                                    MainModule.mPrefs.getBoolean("launcher_hideseekpoints_edit"));
                         }
                     }
                 });
@@ -751,28 +786,50 @@ public class Launcher {
     }
 
     public static void InfiniteScrollHook(PackageReadyParam lpparam) {
-        ModuleHelper.findAndHookMethod("com.miui.home.launcher.ScreenView", lpparam.getClassLoader(), "getSnapToScreenIndex", int.class, int.class, int.class, new MethodHook() {
+        ClassLoader loader = lpparam.getClassLoader();
+        Class<?> workspace = findClassIfExists("com.miui.home.launcher.Workspace", loader);
+        if (workspace == null) return;
+        // Intercept only completed workspace flings. Slow drags do not call
+        // getSnapToScreenIndex on this ROM, and snap unit rounding alone has no direction.
+        ModuleHelper.findAndHookMethodSilently(workspace, "snapByVelocity", int.class, int.class, new MethodHook() {
             @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                if (param.getArgs()[0] != param.getResult()) return;
-                int screenCount = (int)XposedHelpers.callMethod(param.getThisObject(), "getScreenCount");
-                if ((int)param.getArgs()[2] == -1 && (int)param.getArgs()[0] == 0)
-                    param.setResult(screenCount);
-                else if ((int)param.getArgs()[2] == 1 && (int)param.getArgs()[0] == screenCount - 1)
-                    param.setResult(0);
-            }
-        });
-
-        ModuleHelper.findAndHookMethod("com.miui.home.launcher.ScreenView", lpparam.getClassLoader(), "getSnapUnitIndex", int.class, new MethodHook() {
-            @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                int mCurrentScreenIndex = XposedHelpers.getIntField(param.getThisObject(), lpparam.getPackageName().equals("com.miui.home") ? "mCurrentScreenIndex" : "mCurrentScreen");
-                if (mCurrentScreenIndex != (int)param.getResult()) return;
-                int screenCount = (int)XposedHelpers.callMethod(param.getThisObject(), "getScreenCount");
-                if ((int)param.getResult() == 0)
-                    param.setResult(screenCount);
-                else if ((int)param.getResult() == screenCount - 1)
-                    param.setResult(0);
+            protected void before(MethodHookParam param) {
+                if (!MainModule.mPrefs.getBoolean("launcher_infinitescroll")) return;
+                Object view = param.getThisObject();
+                try {
+                    int gesture = (int) param.getArgs()[1];
+                    if (gesture == 3) return;
+                    int from = XposedHelpers.getIntField(view, "mCurrentScreenIndex");
+                    int count = (int) launcherNoArgs(view, "getScreenCount");
+                    if (from != 0 && from != count - 1) return;
+                    Object launcher = XposedHelpers.getObjectField(view, "mLauncher");
+                    if (launcher == null || !Boolean.FALSE.equals(launcherNoArgs(launcher, "isInEditing"))
+                            || !Boolean.FALSE.equals(launcherNoArgs(launcher, "isWorkspaceLoading"))) return;
+                    boolean overlay = (boolean) launcherNoArgs(launcher, "isMinusScreenShowing")
+                            || (float) launcherNoArgs(launcher, "getOverLayoutProgress") > 0f;
+                    float delta = 0;
+                    if (gesture == 4) {
+                        Object tracker = XposedHelpers.getObjectField(view, "mGestureVelocityTracker");
+                        Object x = XposedHelpers.getObjectField(tracker, "mTx");
+                        float start = XposedHelpers.getFloatField(x, "start");
+                        float end = XposedHelpers.getFloatField(x, "prev");
+                        if (start < 0 || end < 0) return;
+                        delta = end - start;
+                    }
+                    int direction = WorkspaceSpacing.direction(gesture, delta, ((View) view).getWidth(),
+                            ((View) view).getLayoutDirection() == View.LAYOUT_DIRECTION_RTL);
+                    int target = WorkspaceSpacing.page(from, from, direction, count,
+                            XposedHelpers.getIntField(view, "mScreenScrollLeftIndex"),
+                            XposedHelpers.getIntField(view, "mScreenScrollRightIndex"),
+                            (int) launcherNoArgs(view, "getVisibleRange"), overlay);
+                    if (target == from) return;
+                    Method snap = XposedHelpers.findMethodExact(workspace, "snapToScreen",
+                            int.class, int.class, boolean.class);
+                    snap.invoke(view, target, param.getArgs()[0], true);
+                    param.returnAndSkip(null);
+                } catch (Throwable ignored) {
+                    // Leave native scrolling intact on incompatible versions.
+                }
             }
         });
     }
@@ -837,6 +894,7 @@ public class Launcher {
     private static final java.util.HashSet<String> loggedFolderItemWidths = new java.util.HashSet<>();
 
     private static void logFolderLayout(String message) {
+        if (!name.monwf.customiuizer.BuildConfig.DEBUG) return;
         try {
             android.util.Log.i("ButianFolder", "ButianFolder " + message);
         } catch (Throwable ignored) {
@@ -1075,6 +1133,7 @@ public class Launcher {
     }
 
     private static void logTitle(String message) {
+        if (!name.monwf.customiuizer.BuildConfig.DEBUG) return;
         try {
             android.util.Log.e("ButianTitle", "ButianTitle " + message);
         } catch (Throwable ignored) {
@@ -1128,6 +1187,7 @@ public class Launcher {
     private static volatile boolean shortcutTitleMetricHooksActive;
 
     private static void logIcon(String message) {
+        if (!name.monwf.customiuizer.BuildConfig.DEBUG) return;
         try {
             android.util.Log.e("ButianIcon", "ButianIcon " + message);
         } catch (Throwable ignored) {
@@ -1814,7 +1874,7 @@ public class Launcher {
 
     public static void PrivacyFolderHook(PackageReadyParam lpparam) {
         if (MainModule.mPrefs.getBoolean("launcher_privacyapps_gest")) {
-            ModuleHelper.findAndHookMethod("com.miui.home.launcher.Launcher", lpparam.getClassLoader(), "registerBroadcastReceivers", new MethodHook() {
+            ModuleHelper.findAndHookMethod("com.miui.home.launcher.Launcher", lpparam.getClassLoader(), "onCreate", Bundle.class, new MethodHook() {
                 @Override
                 protected void after(final MethodHookParam param) throws Throwable {
                     final Activity act = (Activity)param.getThisObject();
@@ -1837,7 +1897,7 @@ public class Launcher {
                             }
                         }
                     };
-                    registerLauncherReceiver(act, KEY_PRIVACY_RECEIVER, receiver, intentFilter, 0);
+                    registerLauncherReceiver(act, KEY_PRIVACY_RECEIVER, receiver, intentFilter, Context.RECEIVER_EXPORTED);
                 }
             });
             ModuleHelper.findAndHookMethod(BASE_LAUNCHER_CLASS, lpparam.getClassLoader(), "onDestroy", new MethodHook() {
@@ -1864,6 +1924,46 @@ public class Launcher {
                 }
             }
         });
+    }
+
+    public static void HorizontalSpacingHook(PackageReadyParam param) {
+        // On nuwa the phone grid derives side padding from screen width. The resource
+        // values alone are not read. Wait for the native row count and Dock calculations.
+        Class<?> rules = XposedHelpers.findClassIfExists(
+                "com.miui.home.common.gridconfig.PhoneDeviceRules", param.getClassLoader());
+        if (rules != null) {
+            java.lang.reflect.Field display = XposedHelpers.findFieldIfExists(rules, "mScreenWidth");
+            java.lang.reflect.Field width = XposedHelpers.findFieldIfExists(rules, "mCellWidth");
+            java.lang.reflect.Field side = XposedHelpers.findFieldIfExists(rules, "mWorkspaceCellSide");
+            if (display == null || width == null || side == null || display.getType() != int.class
+                    || width.getType() != int.class || side.getType() != int.class) return;
+            boolean installed = ModuleHelper.findAndHookMethodSilently(rules, "calGridSize",
+                    Context.class, int.class, int.class, int.class, boolean.class, int.class, new MethodHook() {
+                @Override
+                protected void after(MethodHookParam call) {
+                    if (!(call.getArgs()[0] instanceof Context context)
+                            || !(call.getArgs()[1] instanceof Integer columns)) return;
+                    Object target = call.getThisObject();
+                    try {
+                        WorkspaceSpacing.Grid grid = WorkspaceSpacing.grid(display.getInt(target), columns,
+                                MainModule.mPrefs.getInt("launcher_horizmargin", 0),
+                                context.getResources().getDisplayMetrics().density);
+                        if (grid == null) return;
+                        int original = width.getInt(target);
+                        width.setInt(target, grid.cell());
+                        try {
+                            side.setInt(target, grid.side());
+                        } catch (IllegalAccessException | IllegalArgumentException ex) {
+                            width.setInt(target, original);
+                        }
+                    } catch (IllegalAccessException | IllegalArgumentException ignored) {
+                        // Do not change grid dimensions when the ROM contract differs.
+                    }
+                }
+            });
+            if (installed) return;
+        }
+        HorizontalSpacingRes();
     }
 
     public static void HorizontalSpacingRes() {
@@ -1954,20 +2054,23 @@ public class Launcher {
     }
 
     public static void HorizontalWidgetSpacingHook(PackageReadyParam lpparam) {
-        ModuleHelper.hookAllMethods("com.miui.home.common.device.DeviceConfigs", lpparam.getClassLoader(), "getMiuiWidgetSizeSpec", new MethodHook() {
+        MethodHook adjust = new MethodHook() {
             @Override
-            protected void after(final MethodHookParam param) throws Throwable {
-                if (param.getArgs().length < 3 || !(param.getResult() instanceof Long)) return;
-                long spec = (long)param.getResult();
-                long width = spec >> 32;
-                long height = spec & 0xffffffffL;
-                Integer dp = WorkspaceSpacing.dp(MainModule.mPrefs.getInt("launcher_horizwidgetmargin", 0));
-                if (dp == null) return;
-                int opt = Math.round(dp * Resources.getSystem().getDisplayMetrics().density) * 2;
-                width -= opt;
-                param.setResult((width << 32) | height);
+            protected void after(MethodHookParam param) {
+                if (!(param.getResult() instanceof Long nativeSpec)) return;
+                param.setResult(WorkspaceSpacing.widget(nativeSpec,
+                        MainModule.mPrefs.getInt("launcher_horizwidgetmargin", 0),
+                        Resources.getSystem().getDisplayMetrics().density));
             }
-        });
+        };
+        // The 3-argument method delegates to the 4-argument method on OS3. Hook only one.
+        ClassLoader loader = lpparam.getClassLoader();
+        String config = "com.miui.home.common.device.DeviceConfigs";
+        if (!ModuleHelper.findAndHookMethodSilently(config, loader, "getMiuiWidgetSizeSpec",
+                "com.miui.home.common.gridconfig.GridConfig", int.class, int.class, boolean.class, adjust)) {
+            ModuleHelper.findAndHookMethodSilently(config, loader, "getMiuiWidgetSizeSpec",
+                    int.class, int.class, boolean.class, adjust);
+        }
     }
 
     public static void FixAppInfoLaunchHook(PackageReadyParam lpparam) {
@@ -2153,7 +2256,7 @@ public class Launcher {
         ModuleHelper.findAndHookMethod("com.miui.home.launcher.shortcuts.AppShortcutMenuItem", lpparam.getClassLoader(), "getOnClickListener", new MethodHook() {
             @Override
             protected void after(final MethodHookParam param) throws Throwable {
-                final View.OnClickListener listener = (View.OnClickListener)param.getResult();
+                if (!(param.getResult() instanceof View.OnClickListener listener)) return;
                 param.setResult(new View.OnClickListener() {
                     public void onClick(View view) {
                         listener.onClick(view);
@@ -2161,8 +2264,11 @@ public class Launcher {
                         if (appCls == null) return;
                         Object launcher = XposedHelpers.callStaticMethod(appCls, "getLauncher");
                         if (launcher == null) return;
-                        if (MainModule.mPrefs.getBoolean("launcher_closedrawer")) XposedHelpers.callMethod(launcher, "hideAppView");
-                        if (MainModule.mPrefs.getStringAsInt("launcher_closefolders", 1) == 2) XposedHelpers.callMethod(launcher, "closeFolder");
+                        if (Boolean.TRUE.equals(launcherNoArgs(launcher, "isFolderOpened"))) {
+                            closeSourceFolder(launcher);
+                        } else if (MainModule.mPrefs.getBoolean("launcher_closedrawer")) {
+                            launcherNoArgs(launcher, "hideAppView");
+                        }
                     }
                 });
             }
@@ -2512,7 +2618,7 @@ public class Launcher {
         });
     }
     public static void setupLauncher(PackageReadyParam lpparam) {
-        ModuleHelper.findAndHookMethod("com.miui.home.launcher.Launcher", lpparam.getClassLoader(), "registerBroadcastReceivers", new MethodHook() {
+        ModuleHelper.findAndHookMethod("com.miui.home.launcher.Launcher", lpparam.getClassLoader(), "onCreate", Bundle.class, new MethodHook() {
             @Override
             protected void after(final MethodHookParam param) throws Throwable {
                 final Activity act = (Activity)param.getThisObject();

@@ -658,6 +658,7 @@ public class SystemUI {
     private static final Object butianCustomTileLock = new Object();
 
     private static void logTiles(String message) {
+        if (!name.monwf.customiuizer.BuildConfig.DEBUG) return;
         try {
             android.util.Log.e("ButianTiles", "ButianTiles " + message);
         } catch (Throwable ignored) {
@@ -721,17 +722,13 @@ public class SystemUI {
 
     public static void AddCustomTileHook(PackageReadyParam lpparam) {
         final boolean enable5G = MainModule.mPrefs.getBoolean("system_fivegtile");
-        // The legacy SurfaceFlinger transaction is not verified on Android 16; keep this tile unavailable.
-        final boolean enableFps = false;
+        final boolean enableFps = MainModule.mPrefs.getBoolean("system_cc_fpstile")
+                && RefreshOverlay.read() != null;
         final boolean enableFloatingTime = MainModule.mPrefs.getBoolean("system_cc_floatingtimetile");
         final List<String> enabledKeys = CustomTiles.enabledKeys(enable5G, enableFps, enableFloatingTime);
         logTiles("init fiveG=" + enable5G + " floatingTime=" + enableFloatingTime
                 + " fpsRequested=" + MainModule.mPrefs.getBoolean("system_cc_fpstile")
-                + " fpsEnabled=false keys=" + enabledKeys);
-        if (MainModule.mPrefs.getBoolean("system_cc_fpstile")) {
-            logTiles("skip key=custom_FPS reason=unavailable_A16_display_service_control");
-            XposedHelpers.log("Custom FPS tile unavailable: no verified Android 16 display-service control");
-        }
+                + " fpsEnabled=" + enableFps + " keys=" + enabledKeys);
         ClassLoader loader = lpparam.getClassLoader();
 
         // Real Android 16 active list: plugin QSListController.distributeTiles() asks host.getTiles().
@@ -798,9 +795,9 @@ public class SystemUI {
                                 return;
                             }
                             List<String> original = CustomTiles.split(stock);
-                            List<String> merged = CustomTiles.merge(original, true, false, enableFloatingTime);
+                            List<String> merged = CustomTiles.mergeEnabled(original, enabledKeys);
                             int added = merged.size() - original.size();
-                            if (added > 0) {
+                            if (!original.equals(merged)) {
                                 param.setResult(String.join(",", merged));
                                 logTiles("added stage=getStockTiles keys=" + enabledKeys + " count=" + added);
                             }
@@ -845,7 +842,7 @@ public class SystemUI {
             @Override
             protected void before(final MethodHookParam param) throws Throwable {
                 String tileName = (String) param.getArgs()[0];
-                if (tileName != null && tileName.startsWith("custom_")) {
+                if (tileName != null && enabledKeys.contains(tileName)) {
                     try {
                         Object provider = XposedHelpers.getObjectField(param.getThisObject(), "nfcTileProvider");
                         Object tile = XposedHelpers.callMethod(provider, "get");
@@ -914,6 +911,11 @@ public class SystemUI {
             protected void before(final MethodHookParam param) throws Throwable {
                 String tileName = (String) XposedHelpers.getAdditionalInstanceField(param.getThisObject(), "customName");
                 if (tileName != null) {
+                    if (Boolean.TRUE.equals(param.getArgs()[0])
+                            && XposedHelpers.getAdditionalInstanceField(param.getThisObject(), "tileListener") != null) {
+                        param.returnAndSkip(null);
+                        return;
+                    }
                     if ("custom_5G".equals(tileName)) {
                         Context mContext = (Context) XposedHelpers.getObjectField(param.getThisObject(), "mContext");
                         boolean mListening = (boolean) param.getArgs()[0];
@@ -937,7 +939,9 @@ public class SystemUI {
                         }
                     }
                     else if ("custom_FPS".equals(tileName)) {
-                        // Never attach or replay the unverified legacy display-service transaction.
+                        if (Boolean.TRUE.equals(param.getArgs()[0])) {
+                            XposedHelpers.callMethod(param.getThisObject(), "refreshState");
+                        }
                     }
                     else if ("custom_floatingtime".equals(tileName)) {
                         Context mContext = (Context) XposedHelpers.getObjectField(param.getThisObject(), "mContext");
@@ -1001,11 +1005,13 @@ public class SystemUI {
                         manager.setUserFiveGEnabled(!manager.isUserFiveGEnabled());
                     }
                     else if ("custom_FPS".equals(tileName)) {
-                        // Unavailable: do not alter or fake display-service state.
+                        if (enableFps) RefreshOverlay.toggle();
+                        XposedHelpers.callMethod(param.getThisObject(), "refreshState");
                     }
                     else if ("custom_floatingtime".equals(tileName)) {
                         Context mContext = (Context) XposedHelpers.getObjectField(param.getThisObject(), "mContext");
-                        boolean isEnable = ((int) XposedHelpers.callStaticMethod(Settings.System.class, "getIntForUser", mContext.getContentResolver(), "miui_time_floating_window", 0, -2)) != 0;
+                        boolean isEnable = CustomTiles.timeVisible((String) XposedHelpers.callStaticMethod(Settings.System.class, "getStringForUser",
+                                mContext.getContentResolver(), "miui_time_floating_window", -2));
                         XposedHelpers.callStaticMethod(Settings.System.class, "putIntForUser", mContext.getContentResolver(), "miui_time_floating_window", isEnable ? 0 : 1, -2);
                     }
                     param.returnAndSkip(null);
@@ -1033,21 +1039,25 @@ public class SystemUI {
                 String tileName = (String) XposedHelpers.getAdditionalInstanceField(param.getThisObject(), "customName");
                 if (tileName != null) {
                     boolean isEnable = false;
+                    boolean available = true;
                     if ("custom_5G".equals(tileName)) {
                         TelephonyManager manager = TelephonyManager.getDefault();
                         isEnable = manager.isUserFiveGEnabled();
                     }
                     else if ("custom_FPS".equals(tileName)) {
-                        isEnable = false;
+                        Boolean actual = enableFps ? RefreshOverlay.read() : null;
+                        available = actual != null;
+                        isEnable = Boolean.TRUE.equals(actual);
                     }
                     else if ("custom_floatingtime".equals(tileName)) {
                         Context mContext = (Context) XposedHelpers.getObjectField(param.getThisObject(), "mContext");
-                        isEnable = ((int) XposedHelpers.callStaticMethod(Settings.System.class, "getIntForUser", mContext.getContentResolver(), "miui_time_floating_window", 0, -2)) != 0;
+                        isEnable = CustomTiles.timeVisible((String) XposedHelpers.callStaticMethod(Settings.System.class, "getStringForUser",
+                                mContext.getContentResolver(), "miui_time_floating_window", -2));
                     }
                     if (tileName.startsWith("custom_")) {
                         Object booleanState = param.getArgs()[0];
                         XposedHelpers.setObjectField(booleanState, "value", isEnable);
-                        int tileState = "custom_FPS".equals(tileName) ? 0 : (isEnable ? 2 : 1);
+                        int tileState = !available ? 0 : (isEnable ? 2 : 1);
                         XposedHelpers.setObjectField(booleanState, "state", tileState);
                         String tileLabel = (String) XposedHelpers.callMethod(param.getThisObject(), "getTileLabel");
                         XposedHelpers.setObjectField(booleanState, "label", tileLabel);
@@ -2321,6 +2331,9 @@ public class SystemUI {
     }
 
     public static void initControlCenter(ClassLoader pluginLoader) {
+        if (MainModule.mPrefs.getStringAsInt("system_qshaptics", 1) > 1) {
+            TileHaptics.install(pluginLoader);
+        }
         if (MainModule.mPrefs.getBoolean("system_nosilentvibrate")) {
             ModuleHelper.hookAllMethods("com.android.systemui.miui.volume.MiuiVolumeDialogImpl", pluginLoader, "vibrateH", HookerClassHelper.DO_NOTHING);
         }
@@ -3139,6 +3152,7 @@ public class SystemUI {
     }
 
     private static void logCard(String message) {
+        if (!name.monwf.customiuizer.BuildConfig.DEBUG) return;
         try {
             android.util.Log.e("ButianCard", "ButianCard " + message);
         } catch (Throwable ignored) {
@@ -3406,6 +3420,7 @@ public class SystemUI {
                                 } else if (action == MotionEvent.ACTION_CANCEL) {
                                     CollapseDragState drag = collapseDragStates.get(seekBar);
                                     if (drag != null) drag.cancelled = true;
+                                    seekBarTouchStates.remove(seekBar);
                                     finishBrightnessDragForSeekBar(seekBar);
                                 }
                             }
@@ -3938,8 +3953,32 @@ public class SystemUI {
     }
 
     private static BatteryIndicator butianBatteryIndicator;
+    private static java.lang.ref.WeakReference<FrameLayout> statusWindow = new java.lang.ref.WeakReference<>(null);
+    private static java.lang.ref.WeakReference<ViewGroup> shadeWindow = new java.lang.ref.WeakReference<>(null);
+
+    // On nuwa the notification shade is invisible while collapsed. Move the same
+    // child to the visible status window. Never register a second indicator.
+    private static void moveBatteryIndicator(boolean shade) {
+        BatteryIndicator bar = butianBatteryIndicator;
+        ViewGroup target = shade ? shadeWindow.get() : statusWindow.get();
+        if (bar == null || target == null || bar.getParent() == target) return;
+        target.post(() -> {
+            if (bar != butianBatteryIndicator || !target.isAttachedToWindow()
+                    || bar.getParent() == target || (shade ? shadeWindow.get() : statusWindow.get()) != target
+                    || bar.onShade() != shade) return;
+            try {
+                if (bar.getParent() instanceof ViewGroup old) old.removeView(bar);
+                target.addView(bar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+                bar.refreshLayout();
+            } catch (RuntimeException ignored) {
+                logBattery("window switch unavailable");
+            }
+        });
+    }
 
     private static void logBattery(String message) {
+        if (!name.monwf.customiuizer.BuildConfig.DEBUG) return;
         try {
             android.util.Log.e("ButianBattery", "ButianBattery " + message);
         } catch (Throwable ignored) {
@@ -3977,7 +4016,17 @@ public class SystemUI {
 
     public static void BatteryIndicatorHook(PackageReadyParam lpparam) {
         ClassLoader loader = lpparam.getClassLoader();
-        Class<?> centralClass = findClassIfExists(StatusBarCls, loader);
+        ModuleHelper.findAndHookMethodSilently("com.android.systemui.statusbar.window.StatusBarWindowView",
+                loader, "onAttachedToWindow", new MethodHook() {
+                    @Override
+                    protected void after(MethodHookParam param) {
+                        if (param.getThisObject() instanceof FrameLayout root && root.getDisplay() != null
+                                && root.getDisplay().getDisplayId() == 0) {
+                            statusWindow = new java.lang.ref.WeakReference<>(root);
+                            moveBatteryIndicator(false);
+                        }
+                    }
+                });
         boolean attachHooked = ModuleHelper.findAndHookMethodSilently(StatusBarCls, loader, "start", new MethodHook() {
             @Override
             protected void after(final MethodHookParam param) throws Throwable {
@@ -3990,7 +4039,9 @@ public class SystemUI {
                         logBattery("attach failed root=" + (root == null ? "null" : root.getClass().getName()));
                         return;
                     }
-                    View tagged = windowRoot.findViewWithTag("butian_battery_indicator");
+                    shadeWindow = new java.lang.ref.WeakReference<>(windowRoot);
+                    View tagged = butianBatteryIndicator != null ? butianBatteryIndicator :
+                            windowRoot.findViewWithTag("butian_battery_indicator");
                     BatteryIndicator indicator;
                     if (tagged instanceof BatteryIndicator existing) {
                         indicator = existing;
@@ -4009,6 +4060,7 @@ public class SystemUI {
                     Object mBatteryController = XposedHelpers.getObjectField(central, "mBatteryController");
                     XposedHelpers.setAdditionalInstanceField(mBatteryController, "mBatteryIndicator", indicator);
                     refreshBatteryIndicatorState(central);
+                    moveBatteryIndicator(indicator.onShade());
                     try {
                         XposedHelpers.callMethod(mBatteryController, "fireBatteryLevelChanged");
                         XposedHelpers.callMethod(mBatteryController, "firePowerSaveChanged");
@@ -4041,6 +4093,7 @@ public class SystemUI {
                             boolean expanded = panelExpanded instanceof Boolean && (Boolean) panelExpanded;
                             butianBatteryIndicator.onKeyguardStateChanged(showing);
                             butianBatteryIndicator.onExpandingChanged(expanded && !showing);
+                            moveBatteryIndicator(butianBatteryIndicator.onShade());
                         } catch (Throwable t) {
                             logBattery("panel update error=" + t.getClass().getName() + ":" + t.getMessage());
                         }
@@ -4057,6 +4110,7 @@ public class SystemUI {
                             boolean showing = XposedHelpers.getBooleanField(param.getThisObject(), "mShowing");
                             butianBatteryIndicator.onKeyguardStateChanged(showing);
                             if (showing) butianBatteryIndicator.onExpandingChanged(false);
+                            moveBatteryIndicator(butianBatteryIndicator.onShade());
                             logBattery("keyguard notify showing=" + showing);
                         } catch (Throwable t) {
                             logBattery("keyguard notify error=" + t.getClass().getName() + ":" + t.getMessage());
@@ -4804,7 +4858,15 @@ public class SystemUI {
             int topDp = Math.max(0, Math.min(50, MainModule.mPrefs.getInt("system_showpct_top", 26)));
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = Math.round(topDp * density);
+            int[] origin = new int[2];
+            root.getLocationOnScreen(origin);
+            android.view.WindowInsets insets = root.getRootWindowInsets();
+            int reserved = insets == null ? 0 : insets.getInsetsIgnoringVisibility(
+                    android.view.WindowInsets.Type.statusBars() | android.view.WindowInsets.Type.displayCutout()).top;
+            int heightId = res.getIdentifier("status_bar_height", "dimen", "android");
+            if (heightId != 0) reserved = Math.max(reserved, res.getDimensionPixelSize(heightId));
+            lp.topMargin = SliderReadout.topMargin(topDp, density, reserved, origin[1] + root.getPaddingTop());
+            text.setElevation(32 * density);
             lp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
             text.setPadding(Math.round(20 * density), Math.round(10 * density),
                     Math.round(18 * density), Math.round(12 * density));
@@ -4894,6 +4956,31 @@ public class SystemUI {
                 finishBrightnessDragForSeekBar(seekBar);
             }
         };
+        // Some main-panel drags deliver progress without a fresh start callback.
+        // Only a real user drag can acquire ownership. Never let an old slider displace another.
+        ModuleHelper.findAndHookMethodSilently(listenerClass, "onProgressChanged", SeekBar.class,
+                int.class, boolean.class, new MethodHook() {
+                    @Override
+                    protected void after(MethodHookParam param) {
+                        if (!(param.getArgs()[0] instanceof SeekBar seekBar) || !Boolean.TRUE.equals(param.getArgs()[2])
+                                || !MainModule.mPrefs.getBoolean("system_showpct")) return;
+                        synchronized (seekBarSessionLock) {
+                            SeekBarTouchState touch = seekBarTouchStates.get(seekBar);
+                            if (touch == null || !touch.moved) return;
+                        }
+                        try {
+                            synchronized (brightnessReadoutLock) {
+                                if (brightnessReadout == null) startBrightnessReadout(seekBar);
+                                if (brightnessReadout == null || !Long.valueOf(brightnessReadout.token)
+                                        .equals(brightnessDragTokens.get(seekBar))) return;
+                                Integer pct = SliderReadout.percent((int) param.getArgs()[1], seekBar.getMax());
+                                if (pct != null) brightnessReadout.view.setText(pct + "%");
+                            }
+                        } catch (Throwable t) {
+                            XposedHelpers.log("Brightness slider update unavailable: " + t.getClass().getSimpleName());
+                        }
+                    }
+                });
         boolean start = ModuleHelper.findAndHookMethodSilently(listenerClass, "onStartTrackingTouch",
                 SeekBar.class, startHook);
         boolean stop = ModuleHelper.findAndHookMethodSilently(listenerClass, "onStopTrackingTouch",
@@ -4940,6 +5027,8 @@ public class SystemUI {
                     BrightnessReadout current;
                     synchronized (brightnessReadoutLock) {
                         current = brightnessReadout;
+                        if (!(args[0] instanceof SeekBar owner) || current == null
+                                || !Long.valueOf(current.token).equals(brightnessDragTokens.get(owner))) return;
                     }
                     // Never touch BrightnessUtils during hook installation: its static initializer
                     // calls ActivityThread.currentApplication().getResources() and the Application
@@ -4955,16 +5044,8 @@ public class SystemUI {
             }
         });
         if (!changed) return false;
-        ModuleHelper.findAndHookMethodSilently(controllerClass, "onStop", int.class, new MethodHook() {
-            @Override
-            protected void after(MethodHookParam param) {
-                BrightnessReadout current;
-                synchronized (brightnessReadoutLock) {
-                    current = brightnessReadout;
-                }
-                if (current != null) finishBrightnessReadout(current.token);
-            }
-        });
+        // Controller.onStop(int) lacks the slider identity and can arrive after another
+        // slider has started. Stop, cancel and detach are handled by the owning view.
         return true;
     }
 
@@ -5242,6 +5323,7 @@ public class SystemUI {
     private static final ThreadLocal<Boolean> butianFreeformReplay = new ThreadLocal<>();
 
     private static void logFreeform(String message) {
+        if (!name.monwf.customiuizer.BuildConfig.DEBUG) return;
         try {
             android.util.Log.e("ButianFreeform", "ButianFreeform " + message);
         } catch (Throwable ignored) {
@@ -5295,13 +5377,12 @@ public class SystemUI {
                         logFreeform("skip stage=send reason=outside_allowlist");
                         return;
                     }
-                    ForegroundInfo foregroundInfo = ProcessManager.getForegroundInfo();
-                    boolean launcherBehind = foregroundInfo != null
-                            && "com.miui.home".equals(foregroundInfo.mForegroundPackageName);
-                    // handleLongClick itself proves that a real Control Center tile is handling the
-                    // gesture; ProcessManager may still name the Launcher underneath the overlay.
-                    if (launcherBehind) {
-                        logFreeform("continue stage=send reason=launcherBehindExpandedCC launcherForeground=true");
+                    // Unsupported targets must retain the original timing and intent.
+                    try {
+                        if (!Boolean.TRUE.equals(XposedHelpers.callStaticMethod(
+                                android.util.MiuiMultiWindowUtils.class, "packageSupportFreeform", mContext, pkgName))) return;
+                    } catch (Throwable ignored) {
+                        return;
                     }
                     int userId = android.os.Process.myUserHandle().hashCode();
                     long ttl = FreeformRequestPolicy.ttlFor(true);
@@ -5320,7 +5401,7 @@ public class SystemUI {
                         sent = true;
                         logFreeform("send stage=request target=" + FreeformRequestPolicy.targetKind(pkgName)
                                 + " userId=" + userId + " ttlMs=" + ttl + " once=true senderAuth=sharedUid"
-                                + " identityShared=true launcherBehind=" + launcherBehind);
+                                + " identityShared=true");
                     } catch (Throwable t) {
                         logFreeform("error stage=send exception=" + t.getClass().getName() + ":" + t.getMessage());
                     }

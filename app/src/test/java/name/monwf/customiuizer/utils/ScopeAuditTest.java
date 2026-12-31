@@ -402,6 +402,38 @@ public final class ScopeAuditTest {
     }
 
     @Test
+    public void deathInvalidatesInFlightReadBeforeWorkerCanDrain() throws Exception {
+        var tracker = new ScopeAudit.Tracker();
+        Object service = new Object();
+        long binding = tracker.bind(service);
+        var result = new java.util.concurrent.CompletableFuture<Set<String>>();
+        var reader = result.thenApply(scope -> tracker.publish(binding, scope,
+                Map.of("pref_key_system_visualizer", true), null));
+        assertTrue(tracker.disconnect(service));
+        assertFalse(tracker.disconnect(service));
+        result.complete(Set.of());
+        var completed = reader.get(1, java.util.concurrent.TimeUnit.SECONDS);
+        assertFalse(completed.known());
+        assertTrue(completed.missing().isEmpty());
+        assertEquals(binding + 1, completed.generation());
+    }
+
+    @Test
+    public void lateDeathOfPreviousServiceDoesNotInvalidateReboundScope() {
+        var tracker = new ScopeAudit.Tracker();
+        Object old = new String("equal");
+        Object replacement = new String("equal");
+        long first = tracker.bind(old);
+        long second = tracker.bind(replacement);
+        var known = tracker.publish(second, Set.of(SYSTEMUI), Map.of("pref_key_system_visualizer", true), null);
+        assertFalse(tracker.disconnect(old));
+        assertEquals(known, tracker.unknown(first));
+        assertTrue(tracker.snapshot().known());
+        assertTrue(tracker.disconnect(replacement));
+        assertFalse(tracker.snapshot().known());
+    }
+
+    @Test
     public void trackerTreatsUnavailableOrFailedScopeReadAsUnknown() {
         var tracker = new ScopeAudit.Tracker();
         var p = Map.of("pref_key_system_visualizer", true);
@@ -434,5 +466,21 @@ public final class ScopeAuditTest {
         var expected = new HashMap<String, Set<String>>();
         for (String pkg : packages) expected.put(pkg, Set.of(key));
         assertEquals(expected, ScopeAudit.targets(Map.of(key, value), null));
+    }
+
+    @Test
+    public void independentTileAndWindowSwitchesKeepTheirOwnTargets() {
+        for (String key : Set.of("system_fivegtile", "system_cc_fpstile", "system_cc_floatingtimetile")) {
+            assertTargets("pref_key_" + key, true, SYSTEMUI);
+            assertEquals(Map.of(), ScopeAudit.targets(Map.of("pref_key_" + key, false), null));
+        }
+        assertTargets("pref_key_system_qshaptics", "2", SYSTEMUI);
+        assertTargets("pref_key_system_fw_remember_global_window", true, SYSTEM);
+        assertTargets("pref_key_system_autobrightness_reset_when_screenoff", true, SYSTEM);
+        assertEquals(Map.of(), ScopeAudit.targets(Map.of("pref_key_system_batteryindicator_charging_animation",
+                true, "pref_key_system_batteryindicator", false), null));
+        assertEquals(Set.of(SYSTEMUI), ScopeAudit.packagesFor("pref_key_system_batteryindicator_charging_animation"));
+        assertEquals(Map.of(SYSTEMUI, Set.of("pref_key_system_batteryindicator")), ScopeAudit.targets(Map.of(
+                "pref_key_system_batteryindicator_charging_animation", true, "pref_key_system_batteryindicator", true), null));
     }
 }

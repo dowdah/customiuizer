@@ -126,7 +126,8 @@ public class MainModule extends XposedModule {
         }
 
         name.monwf.customiuizer.mods.GlobalWindowPlacement.install(lpparam);
-        if (mPrefs.getBoolean("system_fw_forcein_actionsend") || mPrefs.getBoolean("system_cc_freeform_when_longclick")) {
+        if (mPrefs.getBoolean("system_fw_forcein_actionsend") || mPrefs.getBoolean("system_cc_freeform_when_longclick")
+                || mPrefs.getBoolean(name.monwf.customiuizer.mods.GlobalWindowPlacement.KEY, false)) {
             System.OpenAppInFreeFormHook(lpparam);
         }
 
@@ -182,75 +183,9 @@ public class MainModule extends XposedModule {
         watchPreferenceChange();
     }
 
-    private static String diagPrefType(String key) {
-        try {
-            if (mPrefs == null) return "prefs-null";
-            if (!mPrefs.containsKey(key)) return "absent";
-            Object value = mPrefs.get(key);
-            if (value == null) return "null";
-            String text = String.valueOf(value).replace('\n', ' ').replace('\r', ' ');
-            if (text.length() > 32) text = text.substring(0, 32) + "...";
-            return value.getClass().getName() + "(" + text + ")";
-        } catch (Throwable t) {
-            return "error:" + t.getClass().getSimpleName();
-        }
-    }
-
-    private void diagPackageProbe(String point, PackageReadyParam param) {
-        String pkg = "?";
-        String first = "?";
-        String loader = "?";
-        String prefsSize = "?";
-        try {
-            pkg = param.getPackageName();
-            first = String.valueOf(param.isFirstPackage());
-            ClassLoader cl = param.getClassLoader();
-            loader = cl == null ? "null" : cl.getClass().getName();
-        } catch (Throwable t) {
-            loader = "error:" + t.getClass().getSimpleName();
-        }
-        try {
-            prefsSize = String.valueOf(mPrefs == null ? -1 : mPrefs.size());
-        } catch (Throwable ignored) {
-        }
-        String detail = "point=" + point + " pkg=" + pkg + " first=" + first
-                + " sdk=" + Build.VERSION.SDK_INT + " process=" + processName
-                + " prefsSize=" + prefsSize + " loader=" + loader
-                + " qshaptics=" + diagPrefType("pref_key_system_qshaptics")
-                + " qshaptics_ignore=" + diagPrefType("pref_key_system_qshaptics_ignore")
-                + " folder_cols=" + diagPrefType("pref_key_launcher_folder_cols")
-                + " folderwidth=" + diagPrefType("pref_key_launcher_folderwidth");
-        try {
-            android.util.Log.e("BU_DIAG", detail);
-        } catch (Throwable ignored) {
-        }
-        String line = "ts=" + java.lang.System.currentTimeMillis() + " " + detail;
-        try (java.io.FileOutputStream out = new java.io.FileOutputStream(
-                "/data/local/tmp/butian_diag.log", true)) {
-            out.write((line + "\n").getBytes("UTF-8"));
-            out.flush();
-        } catch (Throwable t) {
-            try {
-                android.util.Log.e("BU_DIAG", "file_error " + t.getClass().getName() + ":" + t.getMessage());
-            } catch (Throwable ignored) {
-            }
-        }
-    }
-
     @Override
     public void onPackageReady(final PackageReadyParam lpparam) {
-        try {
-            android.util.Log.e("BU_DIAG", "entry");
-        } catch (Throwable ignored) {
-        }
-        try {
-            diagPackageProbe("entry", lpparam);
-        } catch (Throwable t) {
-            try {
-                android.util.Log.e("BU_DIAG", "entry_probe_error " + t.getClass().getName());
-            } catch (Throwable ignored) {
-            }
-        }
+        if (BuildConfig.DEBUG) android.util.Log.d("BU_DIAG", "package ready");
         if (Build.VERSION.SDK_INT != 36 || !lpparam.isFirstPackage()) return;
 
         String pkg = lpparam.getPackageName();
@@ -265,10 +200,6 @@ public class MainModule extends XposedModule {
 
         ModuleHelper.currentPackageName = lpparam.getPackageName();
         initPrefs();
-        try {
-            diagPackageProbe("after_initPrefs", lpparam);
-        } catch (Throwable ignored) {
-        }
 
         if ("com.miui.weather2".equals(pkg)) {
             WeatherLocationHook.install(lpparam);
@@ -510,11 +441,6 @@ public class MainModule extends XposedModule {
             if (!mPrefs.getString("system_shortcut_app", "").isEmpty()
                 || !mPrefs.getString("system_calendar_app", "").isEmpty()
                 || !mPrefs.getString("system_clock_app", "").isEmpty()) SystemUI.ReplaceShortcutAppHook(lpparam);
-            try {
-                diagPackageProbe("before_qshaptics_gate", lpparam);
-            } catch (Throwable ignored) {
-            }
-            if (mPrefs.getStringAsInt("system_qshaptics", 1) > 1) System.QSHapticHook(lpparam);
             if (mPrefs.getBoolean("system_cc_collapse_after_clicked")) SystemUI.CollapseCCAfterClickHook(lpparam);
             if (mPrefs.getBoolean("system_cc_freeform_when_longclick")) SystemUI.LongClickTileOpenInFreeFormHook(lpparam);
 //            if (mPrefs.getBoolean("system_cc_switch_qsandnotification")) SystemUI.SwitchCCAndNotificationHook(lpparam);
@@ -695,7 +621,7 @@ public class MainModule extends XposedModule {
         final boolean isLauncherPkg = pkg.equals("com.miui.home");
 
         if (isLauncherPkg) {
-            if (mPrefs.getInt("launcher_horizmargin", 0) > 0) Launcher.HorizontalSpacingRes();
+            if (mPrefs.getInt("launcher_horizmargin", 0) > 0) Launcher.HorizontalSpacingHook(lpparam);
             if (mPrefs.getInt("launcher_indicatorheight", 9) > 9) Launcher.IndicatorHeightRes();
             if (mPrefs.getInt("launcher_indicator_topmargin", 0) > 0) Launcher.IndicatorMarginTopHook(lpparam);
 //            if (mPrefs.getBoolean("launcher_unlockgrids")) {
@@ -733,10 +659,6 @@ public class MainModule extends XposedModule {
     }
 
     private void handleLoadLauncher(final PackageReadyParam lpparam) {
-        try {
-            diagPackageProbe("launcher_entry", lpparam);
-        } catch (Throwable ignored) {
-        }
         boolean closeOnLaunch = false;
         if (mPrefs.getInt("launcher_swipedown_action", 1) != 1 ||
                 mPrefs.getInt("launcher_swipeup_action", 1) != 1 ||

@@ -26,4 +26,38 @@ public class WindowHistoryTest {
         assertFalse(WindowHistory.restore(true, false, false, false));
         assertTrue(WindowHistory.restore(true, false, false, true));
     }
+
+    @Test
+    public void onlyVerifiedDirectProcessRequests() {
+        assertTrue(WindowHistory.direct(-1, 10400, 10400, false, false));
+        assertTrue(WindowHistory.direct(10400, 10400, 10400, false, false));
+        assertFalse(WindowHistory.direct(-1, 10400, 10401, false, false));
+        assertFalse(WindowHistory.direct(10401, 10400, 10400, false, false));
+        assertFalse(WindowHistory.direct(-1, -1, -1, false, false));
+        assertFalse(WindowHistory.direct(-1, 10400, 10400, true, false));
+        assertFalse(WindowHistory.direct(-1, 10400, 10400, false, true));
+    }
+
+    @Test
+    public void recentsAndNotificationAreNotDesktopIconClicks() {
+        String main = "android.intent.action.MAIN";
+        assertTrue(WindowHistory.desktop("com.miui.home", main, true, true));
+        assertFalse(WindowHistory.desktop("com.miui.home", main, false, true));
+        assertFalse(WindowHistory.desktop("com.miui.home", main, true, false));
+        assertFalse(WindowHistory.desktop("com.android.systemui", main, true, true));
+        assertFalse(WindowHistory.desktop("com.miui.home", "android.intent.action.VIEW", true, true));
+    }
+
+    @Test
+    public void splitAndUserChangesCannotReplaceTheLastOrdinaryMode() {
+        assertTrue(WindowHistory.trackable(0, 0, 0, 0, 1, false));
+        assertTrue(WindowHistory.trackable(0, 0, 0, 0, 5, false));
+        assertFalse(WindowHistory.trackable(0, 0, 0, 0, 1, true));
+        assertFalse(WindowHistory.trackable(0, 0, 0, 0, 6, false));
+        assertFalse(WindowHistory.trackable(0, 0, 0, 0, 2, false));
+        assertFalse(WindowHistory.trackable(0, 999, 0, 0, 5, false));
+        assertFalse(WindowHistory.trackable(0, 0, 999, 0, 5, false));
+        assertFalse(WindowHistory.trackable(0, 0, 0, 1, 5, false));
+        assertFalse(WindowHistory.trackable(-1, -1, -1, 0, 5, false));
+    }
 }

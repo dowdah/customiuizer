@@ -3,5 +3,8 @@
     <string name="system_batteryindicator_charging_animation_title">充电扫光动画</string>
     <string name="system_batteryindicator_charging_animation_summ">充电时仅在电量条已填充区域显示流动高光</string>
     <string name="system_fw_remember_global_window_title">记住普通小窗位置</string>
-    <string name="system_fw_remember_global_window_summ">按应用、用户和方向记住最后一次稳定的普通启动小窗位置</string>
+    <string name="system_fw_remember_global_window_summ">实验功能，仅尝试可确认来源的桌面图标与显式分享。通知单独记忆，最近任务重开仍由系统处理。启用后需重启系统。</string>
+    <string name="butian_split_summary">核对最近任务与分屏菜单，保留系统分屏限制。取消后沿用系统窗口状态。</string>
+    <string name="butian_share_summary">仅适用于当前用户向其他应用显式分享的内容，遵守名单及系统小窗限制。</string>
+    <string name="butian_tile_window_summary">仅尝试系统支持的小窗目标。其他设置页沿用原生长按行为。</string>
 </resources>

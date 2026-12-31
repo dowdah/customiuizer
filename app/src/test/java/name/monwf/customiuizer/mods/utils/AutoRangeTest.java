@@ -31,4 +31,35 @@ public class AutoRangeTest {
         assertFalse(AutoRange.reset(true, false, 2, 2));
         assertTrue(AutoRange.reset(true, false, 3, 1));
     }
+
+    @Test
+    public void unknownPanelStateAndSentinelsDoNotCauseChanges() {
+        assertFalse(AutoRange.reset(true, false, -1, 1));
+        assertFalse(AutoRange.reset(true, false, 0, 1));
+        assertTrue(Float.isInfinite(AutoRange.limit(Float.POSITIVE_INFINITY, .1f, .8f)));
+        assertEquals(.2f, Math.min(.2f, AutoRange.limit(.1f, .5f, null)), 0f);
+    }
+
+    @Test
+    public void onlyActivePanelAndAutoSamplesAreLimited() {
+        assertTrue(AutoRange.sample(1, 2, false, .6f, .6f, Float.NaN));
+        assertTrue(AutoRange.sample(1, 2, false, .4f, .6f, .4f));
+        assertFalse(AutoRange.sample(1, 2, false, .7f, .6f, .4f));
+        assertFalse(AutoRange.sample(2, 2, false, .6f, .6f, .4f));
+        assertFalse(AutoRange.sample(1, 2, true, .6f, .6f, .4f));
+        for (int screen : new int[]{0, 1, 3, 4}) {
+            assertFalse(AutoRange.sample(1, screen, false, .6f, .6f, .4f));
+        }
+    }
+
+    @Test
+    public void malformedOrConflictingPercentagesFallBackBeforeConversion() {
+        assertTrue(AutoRange.validPercents(0, 100));
+        assertTrue(AutoRange.validPercents(null, 0));
+        assertTrue(AutoRange.validPercents(98, null));
+        assertFalse(AutoRange.validPercents(-1, 30));
+        assertFalse(AutoRange.validPercents(99, 100));
+        assertFalse(AutoRange.validPercents(25, 101));
+        assertFalse(AutoRange.validPercents(70, 40));
+    }
 }

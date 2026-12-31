@@ -51,7 +51,7 @@ public class ModuleHelper {
 
     private final static int viewInfoTag = ResourceHooks.getFakeResId("view_info_tag");
 
-    static HashSet<PreferenceObserver> prefObservers = new HashSet<PreferenceObserver>();
+    private static final java.util.Set<PreferenceObserver> prefObservers = new java.util.concurrent.CopyOnWriteArraySet<>();
 
     static Class<?> ActivityThreadClass;
 
@@ -303,6 +303,10 @@ public class ModuleHelper {
 
     public static void observePreferenceChange(PreferenceObserver prefObserver) {
         prefObservers.add(prefObserver);
+    }
+
+    public static void removePreferenceObserver(PreferenceObserver observer) {
+        prefObservers.remove(observer);
     }
 
     public static void handlePreferenceChanged(@Nullable String key) {
